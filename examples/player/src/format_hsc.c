@@ -116,12 +116,12 @@ typedef struct
 
 static uint16_t hscNoteWord(uint8_t n)
 {
-    return (uint16_t)(noteFnum[n % 12] + ((unsigned)(n / 12) << 10) + HSC_KEY_ON);
+    return (uint16_t)(noteFnum[n % 12] + ((unsigned int)(n / 12) << 10) + HSC_KEY_ON);
 }
 
 static uint8_t hscOrderByte(const HscSource* s, uint8_t slot)
 {
-    size_t idx = HSC_BANK_BYTES + (size_t)slot;
+    const size_t idx = HSC_BANK_BYTES + (size_t)slot;
     if (idx >= s->dataSize)
     {
         return HSC_END;
@@ -131,7 +131,7 @@ static uint8_t hscOrderByte(const HscSource* s, uint8_t slot)
 
 static const uint8_t* hscCell(const HscSource* s, uint8_t pattern, uint8_t row, uint8_t chan)
 {
-    size_t off = HSC_HEADER_BYTES + (size_t)pattern * HSC_PATTERN_BYTES + ((size_t)row * HSC_CHANNELS + chan) * 2;
+    const size_t off = HSC_HEADER_BYTES + (size_t)pattern * HSC_PATTERN_BYTES + ((size_t)row * HSC_CHANNELS + chan) * 2;
     if (off + 1 >= s->dataSize)
     {
         return NULL;
@@ -190,20 +190,20 @@ static const HscPatch* hscVoicePatch(const HscSource* s, uint8_t chan)
 
 static void hscSelectPatch(HscSource* s, Opal* opl, uint8_t chan, uint8_t index)
 {
-    HscVoice* voice = &s->voices[chan];
+    HscVoice* const voice = &s->voices[chan];
     if (index >= HSC_PATCH_COUNT || voice->patchIndex == index)
     {
         return;
     }
     voice->patchIndex = index;
-    const HscPatch* patch = &s->patches[index];
+    const HscPatch* const patch = &s->patches[index];
 
     opalWriteRegBuffered(opl, (uint16_t)(0xb0 + chan), 0);
     opalWriteRegBuffered(opl, (uint16_t)(0xc0 + chan), patch->connection);
     for (size_t i = 0; i < sizeof operatorRows / sizeof operatorRows[0]; i++)
     {
-        const HscOperatorRow* row = &operatorRows[i];
-        const HscOperatorPair* pair = hscPatchPair(patch, row->member);
+        const HscOperatorRow* const row = &operatorRows[i];
+        const HscOperatorPair* const pair = hscPatchPair(patch, row->member);
         opalWriteRegBuffered(opl, hscOperatorReg(row->regBase, chan, true), pair->carrier);
         opalWriteRegBuffered(opl, hscOperatorReg(row->regBase, chan, false), pair->modulator);
     }
@@ -211,36 +211,36 @@ static void hscSelectPatch(HscSource* s, Opal* opl, uint8_t chan, uint8_t index)
 
 static void hscWriteFreq(HscSource* s, Opal* opl, uint8_t chan)
 {
-    HscVoice* voice = &s->voices[chan];
-    const HscPatch* patch = hscVoicePatch(s, chan);
+    HscVoice* const voice = &s->voices[chan];
+    const HscPatch* const patch = hscVoicePatch(s, chan);
     if (patch->fineTune == 0 && !voice->freqPending)
     {
         return;
     }
     voice->freqPending = false;
-    uint8_t lo = (uint8_t)voice->freqWord;
-    uint8_t b0 = (uint8_t)(voice->freqWord >> 8);
+    const uint8_t lo = (uint8_t)voice->freqWord;
+    const uint8_t b0 = (uint8_t)(voice->freqWord >> 8);
     opalWriteRegBuffered(opl, (uint16_t)(0xa0 + chan), (uint8_t)(lo + patch->fineTune));
     opalWriteRegBuffered(opl, (uint16_t)(0xb0 + chan), b0);
 }
 
 static void hscSlidePitch(HscVoice* voice, int direction, uint8_t param)
 {
-    uint8_t lo = (uint8_t)((voice->freqWord & 0xff) + direction * ((int)param + 1));
+    const uint8_t lo = (uint8_t)((voice->freqWord & 0xff) + direction * ((int)param + 1));
     voice->freqWord = (uint16_t)((voice->freqWord & 0xff00) | lo);
     voice->freqPending = true;
 }
 
 static void hscPlayNote(HscSource* s, Opal* opl, uint8_t chan, uint8_t note)
 {
-    HscVoice* voice = &s->voices[chan];
+    HscVoice* const voice = &s->voices[chan];
     if (note == HSC_NOTE_OFF)
     {
         voice->freqWord = (uint16_t)(voice->freqWord & ~HSC_KEY_ON);
         voice->freqPending = true;
         return;
     }
-    uint8_t n = (uint8_t)(note - 1);
+    const uint8_t n = (uint8_t)(note - 1);
     opalWriteRegBuffered(opl, (uint16_t)(0xb0 + chan), 0);
     voice->freqWord = hscNoteWord(n);
     voice->freqPending = true;
@@ -248,7 +248,7 @@ static void hscPlayNote(HscSource* s, Opal* opl, uint8_t chan, uint8_t note)
 
 static void hscSetLevel(HscSource* s, Opal* opl, uint8_t chan, const HscLevelCommand* command, uint8_t level)
 {
-    bool toModulator = command->modulator == HSC_MODULATOR_ALWAYS || (command->modulator == HSC_MODULATOR_IF_ADDITIVE && hscAdditive(hscVoicePatch(s, chan)));
+    const bool toModulator = command->modulator == HSC_MODULATOR_ALWAYS || (command->modulator == HSC_MODULATOR_IF_ADDITIVE && hscAdditive(hscVoicePatch(s, chan)));
     if (command->carrier)
     {
         opalWriteRegBuffered(opl, hscOperatorReg(HSC_LEVEL_REG, chan, true), level);
@@ -261,8 +261,8 @@ static void hscSetLevel(HscSource* s, Opal* opl, uint8_t chan, const HscLevelCom
 
 static void hscApplyEffect(HscSource* s, Opal* opl, uint8_t chan, uint8_t effect)
 {
-    uint8_t command = (uint8_t)(effect >> 4);
-    uint8_t param = (uint8_t)(effect & 0x0f);
+    const uint8_t command = (uint8_t)(effect >> 4);
+    const uint8_t param = (uint8_t)(effect & 0x0f);
     switch (command)
     {
         case HSC_CMD_SLIDE_UP:
@@ -292,12 +292,12 @@ static void hscApplyEffect(HscSource* s, Opal* opl, uint8_t chan, uint8_t effect
 
 static void hscAdvanceOrder(HscSource* s)
 {
-    uint8_t prev = s->orderPos;
+    const uint8_t prev = s->orderPos;
     s->orderPos++;
-    uint8_t v = hscOrderByte(s, s->orderPos);
+    const uint8_t v = hscOrderByte(s, s->orderPos);
     if ((v & HSC_JUMP) != 0)
     {
-        uint8_t dest = (v == HSC_END) ? 0 : (uint8_t)(v - HSC_JUMP);
+        const uint8_t dest = (v == HSC_END) ? 0 : (uint8_t)(v - HSC_JUMP);
         s->orderPos = (dest < HSC_JUMP_LIMIT) ? dest : 0;
         s->wrapped = true;
     }
@@ -311,13 +311,13 @@ static void hscPlayRow(HscSource* s, Opal* opl, uint8_t pattern)
 {
     for (uint8_t chan = 0; chan < HSC_CHANNELS; chan++)
     {
-        const uint8_t* cell = hscCell(s, pattern, s->row, chan);
+        const uint8_t* const cell = hscCell(s, pattern, s->row, chan);
         if (cell == NULL)
         {
             continue;
         }
-        uint8_t note = cell[0];
-        uint8_t effect = cell[1];
+        const uint8_t note = cell[0];
+        const uint8_t effect = cell[1];
 
         if (note == HSC_SET_PATCH)
         {
@@ -356,7 +356,7 @@ static void hscUpdate(HscSource* s, Opal* opl)
         return;
     }
 
-    uint8_t pattern = hscOrderByte(s, s->orderPos);
+    const uint8_t pattern = hscOrderByte(s, s->orderPos);
     hscPlayRow(s, opl, pattern);
 
     s->ticksRemaining = s->ticksPerRow;
@@ -371,7 +371,7 @@ static void hscUpdate(HscSource* s, Opal* opl)
 
 static uint64_t hscStep(MusicSource* base, Opal* opl, bool* done)
 {
-    HscSource* s = (HscSource*)base;
+    HscSource* const s = (HscSource*)base;
     if (s->wrapped && s->ticksRemaining == 1)
     {
         s->wrapped = false;
@@ -381,7 +381,7 @@ static uint64_t hscStep(MusicSource* base, Opal* opl, bool* done)
     hscUpdate(s, opl);
 
     // 18.2 Hz PIT tick: sampleRate * 5 / 91, remainder in frac
-    uint64_t num = (uint64_t)s->sampleRate * 5 + s->frac;
+    const uint64_t num = (uint64_t)s->sampleRate * 5 + s->frac;
     s->frac = (uint32_t)(num % 91);
     return num / 91;
 }
@@ -417,12 +417,12 @@ static void hscFree(MusicSource* base)
 
 static bool endsWithHsc(const char* path)
 {
-    size_t n = strlen(path);
+    const size_t n = strlen(path);
     if (n < 4)
     {
         return false;
     }
-    const char* e = path + n - 4;
+    const char* const e = path + n - 4;
     return e[0] == '.' && (e[1] == 'h' || e[1] == 'H') && (e[2] == 's' || e[2] == 'S') && (e[3] == 'c' || e[3] == 'C');
 }
 
@@ -437,7 +437,7 @@ static MusicSource* hscLoad(const char* path, const uint8_t* data, size_t size, 
         return NULL;
     }
 
-    HscSource* s = (HscSource*)calloc(1, sizeof *s);
+    HscSource* const s = (HscSource*)calloc(1, sizeof *s);
     if (s == NULL)
     {
         return NULL;

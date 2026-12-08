@@ -11,10 +11,10 @@ if(EMSCRIPTEN)
 else()
     add_subdirectory(player)
 
-    add_custom_target(player_web SOURCES
+    add_custom_target(opal_player_web SOURCES
         web/src/web.c
         web/index.html
         web/CMakeLists.txt
     )
-    set_target_properties(player_web PROPERTIES FOLDER "examples")
+    set_target_properties(opal_player_web PROPERTIES FOLDER "examples")
 endif()

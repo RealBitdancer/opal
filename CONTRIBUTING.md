@@ -30,13 +30,14 @@ as the notes.
 ## Style
 
 The code follows a few firm conventions. Allman braces. A brace on every control body, with
-no one-line bodies. `.clang-format` enforces the formatting, so run it and the argument is
-over. Comment only what the code cannot say itself. A comment that narrates the line below
-it will be asked to leave.
+no one-line bodies. `.clang-format` enforces the formatting, so run clang-format 22 or newer
+and the argument is over. Comment only what the code cannot say itself. A comment that
+narrates the line below it will be asked to leave.
 
 Naming is uniform across the tree. Types are PascalCase (`OpalChannel`, `MusicSource`),
-functions are camelCase with an `opal` prefix in the core's public API (`opalWriteReg`),
-struct members are camelCase, and macros are SCREAMING_CASE.
+functions and lookup tables are camelCase with an `opal` prefix throughout the core
+(`opalWriteReg`, `opalLogSinTable`), struct members are camelCase, and macros are
+SCREAMING_CASE.
 
 ## Licensing
 

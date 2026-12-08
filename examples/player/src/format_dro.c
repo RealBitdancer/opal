@@ -96,13 +96,13 @@ static bool droIsEscape(const DroCursor* c, uint8_t next)
 
 static DroEvent droNext(DroCursor* c, const uint8_t* data, size_t size)
 {
-    DroEvent end = droEvent(DRO_EVENT_END, 0, 0, 0, 0);
+    const DroEvent end = droEvent(DRO_EVENT_END, 0, 0, 0, 0);
     if (c->pos >= size)
     {
         return end;
     }
 
-    uint8_t cmd = data[c->pos];
+    const uint8_t cmd = data[c->pos];
     if (c->inDump && c->bank == 0 && c->lastDumpReg < 0 && (cmd == 0x00 || (cmd == 0x03 && c->twoArrays)))
     {
         c->inDump = false;
@@ -150,7 +150,7 @@ static DroEvent droNext(DroCursor* c, const uint8_t* data, size_t size)
                 c->pos = size;
                 return end;
             }
-            uint32_t ms = (uint32_t)readU16Le(data + c->pos) + 1;
+            const uint32_t ms = (uint32_t)readU16Le(data + c->pos) + 1;
             c->pos += 2;
             return droEvent(DRO_EVENT_DELAY, c->bank, 0, 0, ms);
         }
@@ -189,8 +189,8 @@ static DroEvent droNext(DroCursor* c, const uint8_t* data, size_t size)
 
 static uint64_t droStep(MusicSource* base, Opal* opl, bool* done)
 {
-    DroSource* s = (DroSource*)base;
-    DroEvent ev = droNext(&s->cursor, s->data, s->size);
+    DroSource* const s = (DroSource*)base;
+    const DroEvent ev = droNext(&s->cursor, s->data, s->size);
     switch (ev.kind)
     {
         case DRO_EVENT_END:
@@ -200,7 +200,7 @@ static uint64_t droStep(MusicSource* base, Opal* opl, bool* done)
         }
         case DRO_EVENT_DELAY:
         {
-            uint64_t num = (uint64_t)ev.ms * s->sampleRate + s->frac;
+            const uint64_t num = (uint64_t)ev.ms * s->sampleRate + s->frac;
             s->frac = (uint32_t)(num % 1000);
             return num / 1000;
         }
@@ -220,7 +220,7 @@ static bool droSnapshotEnablesOpl3(DroCursor cursor, const uint8_t* data, size_t
 {
     for (;;)
     {
-        DroEvent ev = droNext(&cursor, data, size);
+        const DroEvent ev = droNext(&cursor, data, size);
         if (ev.kind == DRO_EVENT_END || ev.kind == DRO_EVENT_DELAY)
         {
             return false;
@@ -247,7 +247,7 @@ static MusicSource* droLoad(const char* path, const uint8_t* data, size_t size, 
         return NULL;
     }
 
-    uint32_t lengthBytes = (size >= 20) ? readU32Le(data + 16) : 0;
+    const uint32_t lengthBytes = (size >= 20) ? readU32Le(data + 16) : 0;
     size_t headerSize = DRO_HEADER_SIZE; // 21-byte early header vs 24-byte padded hardware field
     if (lengthBytes > 0 && lengthBytes == size - DRO_HEADER_SIZE_EARLY)
     {
@@ -271,7 +271,7 @@ static MusicSource* droLoad(const char* path, const uint8_t* data, size_t size, 
         dataSize = lengthBytes;
     }
 
-    DroSource* s = (DroSource*)calloc(1, sizeof *s);
+    DroSource* const s = (DroSource*)calloc(1, sizeof *s);
     if (s == NULL)
     {
         return NULL;
@@ -283,7 +283,7 @@ static MusicSource* droLoad(const char* path, const uint8_t* data, size_t size, 
     s->data = data + headerSize;
     s->size = dataSize;
     s->sampleRate = sampleRate;
-    uint8_t hardware = data[DRO_HARDWARE_OFFSET];
+    const uint8_t hardware = data[DRO_HARDWARE_OFFSET];
     s->cursor = droStart(hardware == DRO_HARDWARE_OPL3 || hardware == DRO_HARDWARE_DUAL_OPL2);
     s->stereoC0 = hardware != DRO_HARDWARE_OPL3;
     s->dualOpl2 = hardware == DRO_HARDWARE_DUAL_OPL2;

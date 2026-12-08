@@ -7,31 +7,27 @@ UseTab: Never
 
 ColumnLimit: 200
 
-SortIncludes: false
+SortIncludes:
+  Enabled: false
 
 IndentCaseLabels: true
 
 AllowAllArgumentsOnNextLine: false
 AllowAllParametersOfDeclarationOnNextLine: false
 
-BinPackParameters: false
+BinPackParameters: OnePerLine
 BinPackArguments: true
 
 # This applies to () [] <>
-AlignAfterOpenBracket: AlwaysBreak
+AlignAfterOpenBracket: true
+
+BreakAfterOpenBracketBracedList: true
+BreakAfterOpenBracketFunction: true
+BreakAfterOpenBracketIf: true
 
 IndentExternBlock: NoIndent
 
 BreakBeforeBraces: Allman
-BraceWrapping:
-  AfterControlStatement: true
-  AfterEnum: true
-  AfterFunction: true
-  AfterStruct: true
-  AfterUnion: true
-  BeforeElse: true
-  IndentBraces: false
-  AfterExternBlock: false
 InsertBraces: true
 BreakBeforeBinaryOperators: None
 
@@ -40,10 +36,8 @@ PointerAlignment: Left
 
 SpaceBeforeAssignmentOperators: true
 SpaceBeforeParens: ControlStatements
-SpaceInEmptyParentheses: false
 SpacesBeforeTrailingComments: 1
-SpacesInAngles: false
+SpacesInAngles: Never
 SpacesInContainerLiterals: true
-SpacesInCStyleCastParentheses: false
-SpacesInParentheses: false
+SpacesInParens: Never
 SpacesInSquareBrackets: false

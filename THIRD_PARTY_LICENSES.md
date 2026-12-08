@@ -1,21 +1,22 @@
 # Third-Party Licenses
 
-Project code is MIT. See LICENSE. That covers the first-party code: the C API, resampling, pan
-helper, example player, build system, and the thin miniaudio implementation TU. The project
+Project code is MIT. See LICENSE. That covers the first-party code: the emulation core, the C API,
+the example player, the build system, and the thin miniaudio implementation TU. The project
 bundles a few third-party components listed below. They carry their own licenses.
 
 ## Opal OPL3 emulator (`src/opal.c`, `include/opal/opal.h`)
 
-- **Original core:** Shayde / Reality (Reality Adlib Tracker 2). Public domain per [PUBLIC_DOMAIN_PROOF.txt](PUBLIC_DOMAIN_PROOF.txt).
-- **This port:** Copyright (c) 2026 Bitdancer. C11 from OpenMPT `soundlib/opal.h`. C API,
-  resampler, pan, rhythm, timers, OPL2 waveform select, and accuracy work. MIT. See LICENSE.
-- **Lookup tables** (`logSinTable`, `expTable`): numeric values from decapped Yamaha OPL2/OPL3 chip
-  ROM. They are hardware constants, not original expressive code. The same values appear in many
-  emulators (MAME, Nuked-OPL3, ymfm, etc.) because they come from the silicon.
-- **Accuracy:** stereo output matches the YMF262 reference behavior used by established emulators
-  such as [Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3). No third-party emulator source is
-  included in this repository or linked into the `opal` library.
-- **Other references:** public YMF262 documentation and ymfm (behavior only, no code copied).
+- **Core:** Copyright (c) 2026 Bitdancer. MIT. See LICENSE. Written from scratch, except for the
+  output resampler.
+- **Output resampler and name:** from Opal by Shayde / Reality (Reality Adlib Tracker 2). Public
+  domain per [PUBLIC_DOMAIN_PROOF.txt](PUBLIC_DOMAIN_PROOF.txt).
+- **Lookup tables** (`opalLogSinTable`, `opalExponentRom`): numeric values from decapped Yamaha
+  OPL2/OPL3 chip ROM. They are hardware constants, not original expressive code. The same values
+  appear in many emulators (MAME, Nuked-OPL3, ymfm, etc.) because they come from the silicon.
+- **Accuracy:** the chip is the reference. Output was compared with
+  [Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3), and chip behavior was read from
+  [YMF262-LLE](https://github.com/nukeykt/YMF262-LLE), ymfm, and public YMF262 documentation. No
+  third-party emulator source is included in this repository or linked into the `opal` library.
 
 ## miniaudio (`examples/common/miniaudio/include/miniaudio/miniaudio.h`)
 

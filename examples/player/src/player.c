@@ -35,8 +35,8 @@ typedef struct
 
 static void dataCallback(ma_device* device, void* output, const void* input, ma_uint32 frameCount)
 {
-    Player* p = (Player*)device->pUserData;
-    int16_t* out = (int16_t*)output;
+    Player* const p = (Player*)device->pUserData;
+    int16_t* const out = (int16_t*)output;
     (void)input;
 
     uint32_t stalledSteps = 0;
@@ -48,13 +48,13 @@ static void dataCallback(ma_device* device, void* output, const void* input, ma_
         while (p->wait == 0 && !p->ended && stalledSteps < STEP_STALL_LIMIT)
         {
             bool done = false;
-            uint64_t n = p->source->step(p->source, &p->opl, &done);
+            const uint64_t n = p->source->step(p->source, &p->opl, &done);
             if (done && !p->source->loop)
             {
                 p->ended = true;
                 opalFlushWriteBuf(&p->opl);
             }
-            uint64_t absorbed = (n < p->lag) ? n : p->lag;
+            const uint64_t absorbed = (n < p->lag) ? n : p->lag;
             p->lag -= absorbed;
             p->wait += n - absorbed;
             if (p->wait == 0)
@@ -91,7 +91,7 @@ static void dataCallback(ma_device* device, void* output, const void* input, ma_
 
 static uint8_t* readFile(const char* path, size_t* outSize)
 {
-    FILE* file = fopen(path, "rb");
+    FILE* const file = fopen(path, "rb");
     if (file == NULL)
     {
         return NULL;
@@ -103,14 +103,14 @@ static uint8_t* readFile(const char* path, size_t* outSize)
         return NULL;
     }
 
-    const long size = ftell(file);
+    const long int size = ftell(file);
     if (size < 0 || fseek(file, 0, SEEK_SET) != 0)
     {
         fclose(file);
         return NULL;
     }
 
-    uint8_t* buffer = (uint8_t*)malloc((size_t)size);
+    uint8_t* const buffer = (uint8_t*)malloc((size_t)size);
     if (buffer == NULL)
     {
         fclose(file);
@@ -142,7 +142,7 @@ int main(int argc, char** argv)
     uint32_t rateOverride = 0;
     for (int i = 1; i < argc; ++i)
     {
-        const char* arg = argv[i];
+        const char* const arg = argv[i];
         if (strcmp(arg, "--rate") == 0)
         {
             if (i + 1 >= argc)
@@ -150,9 +150,9 @@ int main(int argc, char** argv)
                 fprintf(stderr, "player: --rate needs a value (1..65535 Hz)\n");
                 return EXIT_FAILURE;
             }
-            const char* rateValue = argv[++i];
+            const char* const rateValue = argv[++i];
             char* end = NULL;
-            unsigned long hz = strtoul(rateValue, &end, 10);
+            const unsigned long int hz = strtoul(rateValue, &end, 10);
             if (end == rateValue || *end != '\0' || hz == 0 || hz > 0xFFFF)
             {
                 fprintf(stderr, "player: invalid --rate value '%s' (expected 1..65535 Hz)\n", rateValue);
@@ -163,9 +163,9 @@ int main(int argc, char** argv)
         }
         else if (strncmp(arg, "--rate=", 7) == 0)
         {
-            const char* rateValue = arg + 7;
+            const char* const rateValue = arg + 7;
             char* end = NULL;
-            unsigned long hz = strtoul(rateValue, &end, 10);
+            const unsigned long int hz = strtoul(rateValue, &end, 10);
             if (end == rateValue || *end != '\0' || hz == 0 || hz > 0xFFFF)
             {
                 fprintf(stderr, "player: invalid --rate value '%s' (expected 1..65535 Hz)\n", rateValue);
@@ -204,7 +204,7 @@ int main(int argc, char** argv)
     }
 
     size_t fileSize = 0;
-    uint8_t* file = readFile(songPath, &fileSize);
+    uint8_t* const file = readFile(songPath, &fileSize);
     if (file == NULL)
     {
         fprintf(stderr, "player: cannot read '%s'\n", songPath);

@@ -2,6 +2,102 @@
 
 All notable changes to this project are documented here.
 
+## [4.0.0] - 2026-12-08
+
+The core now follows the real YMF262 on the points where 3.x followed Nuked-OPL3 1.8.
+Each of those points was checked against YMF262-LLE, which models the chip from its
+silicon. A full write queue no longer applies every pending write at once, so a queued
+key-off and key-on stay apart. Built inside another CMake project, opal builds only the
+library and leaves that project's settings alone. The `Opal` struct changes shape, so
+code built against 3.x has to be rebuilt. The eight API functions keep their names
+and signatures.
+
+### Fixed
+
+- A four-operator pair copied key-on onto its operators at the moment of the write and
+  did not update them later. Pairing or splitting left the second channel's operators as
+  they were, and a B0h key-on write to that channel was lost. The second channel now
+  takes key-on from the first while 104h pairs them, and its own B0h key-on bit returns
+  when the pair is split.
+- A four-operator voice sent every operator through the second channel's speaker bits and
+  pan. Each operator now uses the speaker bits and pan of its own channel.
+- Note select (08h bit 6) reached a channel only on the next frequency write. It now
+  takes effect at once.
+- Writes to A9h, B9h, and C9h, and to AAh, BAh, and CAh, were ignored. The chip treats
+  them as channels 7 and 8, and opal now does the same.
+- Writes to CCh, CDh, and CEh were ignored. From either register array the chip treats
+  those addresses as the feedback of channels 3, 4, and 5, and as a second copy of the
+  connection bit. A four-operator pair reads that copy. When the copy and the channel's
+  own bit differ, the pair uses a fifth routing. Operators 1, 2, and 3 run in a chain,
+  and operators 3 and 4 are both heard. opal now does the same.
+- Changing NEW left every earlier write as it was. On the chip, any write below 20h
+  stores the last operator or channel register a second time. A 105h write therefore
+  applies that register's waveform or speaker bits again, under the new mode. opal now
+  does the same.
+- Waveforms 4 and 5 read the sine table one entry off on the falling half of each lobe.
+  Their sounding half is now exactly waveform 0 or 2 at twice the speed.
+- The left and right outputs were summed at each other's point in the operator cycle, and
+  the delayed side was the right. The left is now summed after operator slot 32 and the
+  right after slot 14. Operators in slots 0 to 14 and 33 to 35 therefore reach the left
+  one sample after the right.
+- Tremolo depth (BDh bit 7) took effect one sample late. It now applies at once.
+- Rhythm mode left the feedback of channels 16 and 17 unchanged. On the chip the hi-hat
+  and tom operators then stop updating the feedback memory they share with those
+  channels, so the feedback reads two and four samples back instead of one and two. opal
+  now does the same.
+- The noise generator stepped on every operator slot. It now steps once every two slots,
+  18 times per sample.
+- A full write queue applied every pending write at once, so a queued key-off and key-on
+  could cancel. `opalWriteRegBuffered` now applies only the oldest write, and the rest
+  keep their spacing. Writes pushed out between two samples still land on the same sample.
+
+### Changed
+
+- `OpalChannel::latchedKeyScaleNumber` is gone. `keyOn` holds the channel's B0h key-on
+  bit. `pairConnection` holds the second copy of the connection bit. `Opal::latchedRegister`
+  and `latchedValue` hold the last operator or channel register, so a write below 20h can
+  store it again.
+- `OpalOperator::prevOut` is gone. Feedback now comes from `Opal::feedbackHistory`, sized
+  by the new `OPAL_CHANNELS_PER_BANK` and `OPAL_FEEDBACK_DEPTH`. `Opal::pendingRight` is
+  now `pendingLeft`, because the delayed sum is the left one.
+- The write queue no longer stores a due time on each entry. `OpalQueuedWrite::due` is
+  gone, and `Opal::lastDue` is now `nextDue`. An `Opal` shrinks from about 66 KB to about
+  18 KB.
+- The public struct layout changes, so language bindings need an update and save states
+  from 3.x do not load. That layout change is why `OPAL_VERSION_MAJOR` is 4.
+
+### Build
+
+- Inside another project (`add_subdirectory`, FetchContent) opal no longer overwrites
+  `CMAKE_CONFIGURATION_TYPES`, `USE_FOLDERS`, or a `CMAKE_MSVC_RUNTIME_LIBRARY` the parent
+  has set. It builds the library alone unless `OPAL_BUILD_EXAMPLES` is on.
+- `CMAKE_CONFIGURATION_TYPES` is set only for multi-config generators.
+- Install rules are generated only with `OPAL_INSTALL`, which is on at top level and off
+  inside another project.
+- The example targets are now `opal_player`, `opal_player_web`, and `opal_miniaudio`, so
+  they cannot collide with a parent project's targets. The player binaries keep their names.
+- The build tree offers `opal::opal` as an alias, so a subproject links the same name an
+  installed opal provides.
+- Warnings are errors only with `OPAL_WARNINGS_AS_ERRORS`. The presets turn it on.
+- `.clang-format` uses the option names of clang-format 22 and needs that version or newer.
+- The vendored miniaudio used by the examples is updated from 0.11.25 to 0.11.26.
+
+### Documentation
+
+- The README takes the chip as the reference and lists the points where opal follows
+  YMF262-LLE. A sample-for-sample match with Nuked-OPL3 1.8 covers the rest of the native
+  49716 Hz path, after the same corrections.
+- The README also records what is left out (test registers 01h and 101h, outputs C and D),
+  the two-sample resampler delay, the fact that the first `opalSample` after init or a
+  rate change does not clock the chip, a write queue of `OPAL_WRITEBUF_SIZE - 1` pending
+  entries, and timers that advance only while samples are generated. A cold start can
+  still be a sample or two away from the chip on the envelope timer, the tremolo, and the
+  noise phase. Those starting points follow Nuked-OPL3 1.8. The steady-state sound is
+  unchanged.
+- THIRD_PARTY_LICENSES.md described the core as a port of OpenMPT's `opal.h`. It now
+  matches the source.
+- The install example asks for 4.0. Language bindings are at `4.0.0-1`.
+
 ## [3.0.0] - 2026-10-24
 
 The emulation core and the HSC decoder are rewritten from scratch. The struct layout

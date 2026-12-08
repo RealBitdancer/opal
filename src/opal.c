@@ -13,20 +13,22 @@
 #include <stdint.h>
 #include <string.h>
 
-#define OPAL_CHANNELS_PER_BANK 9
 #define OPAL_OPERATORS_PER_BANK 18
+#define OPAL_OPERATORS_PER_CHANNEL 2u
 #define OPAL_PAIRS_PER_BANK 3u
 #define OPAL_VOICE_STRIDE 3
-#define OPAL_LEFT_SUM_SLOT 14
-#define OPAL_RIGHT_SUM_SLOT 32
+#define OPAL_RIGHT_SUM_SLOT 14
+#define OPAL_LEFT_SUM_SLOT 32
 #define OPAL_BASS_DRUM_CHANNEL 6
 #define OPAL_RHYTHM_FIRST_SLOT 12
 #define OPAL_HI_HAT_SLOT 13
+#define OPAL_TOM_SLOT 14
 #define OPAL_SNARE_SLOT 16
 #define OPAL_CYMBAL_SLOT 17
 #define OPAL_HI_HAT_PHASE_NOISY 0xD0u
 #define OPAL_HI_HAT_PHASE_QUIET 0x34u
 #define OPAL_CYMBAL_PHASE 0x80u
+#define OPAL_SLOTS_PER_NOISE_STEP 2u
 #define OPAL_NEW_REGISTER 0x105u
 #define OPAL_FOUR_OP_REGISTER 0x104u
 #define OPAL_RHYTHM_REGISTER 0xBDu
@@ -44,6 +46,8 @@
 #define OPAL_AUDIBLE_LEVEL_LIMIT 3072u
 #define OPAL_EXPONENT_IMPLICIT_ONE 1024u
 #define OPAL_FULL_GAIN 256
+#define OPAL_FEEDBACK_NEAR_TAP 1
+#define OPAL_FEEDBACK_FAR_TAP 3
 
 #define OPAL_ALGORITHM_FM 0u
 #define OPAL_ALGORITHM_ADDITIVE 1u
@@ -54,7 +58,8 @@
 #define OPAL_ALGORITHM_KICK_FM 6u
 #define OPAL_ALGORITHM_KICK_DIRECT 7u
 #define OPAL_ALGORITHM_PERCUSSION 8u
-#define OPAL_ALGORITHM_COUNT 9u
+#define OPAL_ALGORITHM_CHAIN_SOLO 9u
+#define OPAL_ALGORITHM_COUNT 10u
 
 typedef struct OpalEnvelopeTime
 {
@@ -85,18 +90,18 @@ typedef struct OpalVibratoStep
 } OpalVibratoStep;
 
 // clang-format off
-static const uint16_t mulTimes2[16] =
+static const uint16_t opalMulTimes2[16] =
 {
     1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30,
 };
 
-static const uint8_t kslRom[16] =
+static const uint8_t opalKslRom[16] =
 {
     0, 32, 40, 45, 48, 51, 53, 55, 56, 58, 59, 60, 61, 62, 63, 64
 };
 
 /* Decapped OPL2/OPL3 exponent ROM, raw ten-bit values in ascending order. */
-static const uint16_t exponentRom[0x100] =
+static const uint16_t opalExponentRom[0x100] =
 {
     0x000, 0x003, 0x006, 0x008, 0x00B, 0x00E, 0x011, 0x014,
     0x016, 0x019, 0x01C, 0x01F, 0x022, 0x025, 0x028, 0x02A,
@@ -132,7 +137,7 @@ static const uint16_t exponentRom[0x100] =
     0x3D4, 0x3DA, 0x3DF, 0x3E4, 0x3EA, 0x3EF, 0x3F5, 0x3FA,
 };
 
-static const uint16_t logSinTable[0x100] =
+static const uint16_t opalLogSinTable[0x100] =
 {
     2137, 1731, 1543, 1419, 1326, 1252, 1190, 1137, 1091, 1050, 1013,  979,  949,  920,  894,  869,
      846,  825,  804,  785,  767,  749,  732,  717,  701,  687,  672,  659,  646,  633,  621,  609,
@@ -152,31 +157,46 @@ static const uint16_t logSinTable[0x100] =
        2,    1,    1,    1,    1,    1,    1,    1,    0,    0,    0,    0,    0,    0,    0,    0,
 };
 
-static const uint8_t operatorOwner[OPAL_OPERATOR_COUNT] =
+static const uint8_t opalOperatorOwner[OPAL_OPERATOR_COUNT] =
 {
-     0,  1,  2,  0,  1,  2,  3,  4,  5,  3,  4,  5,  6,  7,  8,  6,  7,  8,
-     9, 10, 11,  9, 10, 11, 12, 13, 14, 12, 13, 14, 15, 16, 17, 15, 16, 17,
+     0,   1,  2,  0,  1,  2,  3,  4,  5,  3,  4,  5,
+     6,   7,  8,  6,  7,  8,  9, 10, 11,  9, 10, 11,
+     12, 13, 14, 12, 13, 14, 15, 16, 17, 15, 16, 17,
 };
 
-static const uint8_t rhythmKeyBit[6] = { 4, 0, 2, 4, 3, 1 };
-
-static const OpalVibratoStep vibratoSteps[8] =
+/* Low nibbles 9 and 10 alias channels 7 and 8. */
+static const uint8_t opalChannelByAddress[16] =
 {
-    { 0, false }, { 1, false }, { 2, false }, { 1, false },
-    { 0, false }, { 1, true  }, { 2, true  }, { 1, true  },
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 7, 8, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE,
+};
+
+/* C0h low nibbles 12 to 14 alias feedback on channels 3 to 5. */
+static const uint8_t opalFeedbackByAddress[16] =
+{
+    OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE,
+    OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, OPAL_CH_NONE, 3, 4, 5, OPAL_CH_NONE,
+};
+
+static const uint8_t opalRhythmKeyBit[6] = { 4, 0, 2, 4, 3, 1 };
+
+static const OpalVibratoStep opalVibratoSteps[8] =
+{
+    {0, false}, {1, false}, {2, false}, {1, false},
+    {0, false}, {1,  true}, {2,  true}, {1,  true},
 };
 
 static const OpalAlgorithm opalAlgorithms[OPAL_ALGORITHM_COUNT] =
 {
-    { 2, 0x2, 0x2, 1, true  },
-    { 2, 0x0, 0x3, 1, true  },
-    { 4, 0xE, 0x8, 1, true  },
-    { 4, 0xA, 0xA, 1, true  },
-    { 4, 0xC, 0x9, 1, true  },
-    { 4, 0x4, 0xD, 1, true  },
-    { 2, 0x2, 0x2, 2, true  },
-    { 2, 0x0, 0x2, 2, true  },
-    { 2, 0x0, 0x3, 2, false },
+    {2, 0x2, 0x2, 1,  true},
+    {2, 0x0, 0x3, 1,  true},
+    {4, 0xE, 0x8, 1,  true},
+    {4, 0xA, 0xA, 1,  true},
+    {4, 0xC, 0x9, 1,  true},
+    {4, 0x4, 0xD, 1,  true},
+    {2, 0x2, 0x2, 2,  true},
+    {2, 0x0, 0x2, 2,  true},
+    {2, 0x0, 0x3, 2, false},
+    {4, 0x6, 0xC, 1,  true},
 };
 // clang-format on
 
@@ -198,7 +218,7 @@ static void opalTickTimer(Opal* self, int t)
     }
     if (++self->timerCount[t] > 0xFF)
     {
-        uint8_t flag = (uint8_t)(0x40 >> t);
+        const uint8_t flag = (uint8_t)(0x40 >> t);
         self->timerCount[t] = self->timer[t];
         if (!(self->timerControl & flag))
         {
@@ -207,7 +227,7 @@ static void opalTickTimer(Opal* self, int t)
     }
 }
 
-static int32_t opalFloorShift(int32_t value, unsigned bits)
+static int32_t opalFloorShift(int32_t value, unsigned int bits)
 {
     if (value >= 0)
     {
@@ -216,40 +236,65 @@ static int32_t opalFloorShift(int32_t value, unsigned bits)
     return ~(~value >> bits);
 }
 
-static bool channelIsPairTail(unsigned ch)
+static bool opalChannelIsPairTail(unsigned int ch)
 {
     return (ch % OPAL_CHANNELS_PER_BANK) / OPAL_PAIRS_PER_BANK == 1u;
 }
 
-static unsigned channelPairBit(unsigned ch)
+static unsigned int opalChannelPairBit(unsigned int ch)
 {
     return (ch / OPAL_CHANNELS_PER_BANK) * OPAL_PAIRS_PER_BANK + ch % OPAL_PAIRS_PER_BANK;
 }
 
-static bool channelIsPaired(const Opal* self, unsigned ch)
+static bool opalChannelIsPaired(const Opal* self, unsigned int ch)
 {
     if (ch % OPAL_CHANNELS_PER_BANK >= 2u * OPAL_PAIRS_PER_BANK)
     {
         return false;
     }
-    return ((self->pairEnable >> channelPairBit(ch)) & 1u) != 0;
+    return ((self->pairEnable >> opalChannelPairBit(ch)) & 1u) != 0;
 }
 
-static bool channelBorrowsPitch(const Opal* self, unsigned ch)
+static bool opalChannelBorrowsPitch(const Opal* self, unsigned int ch)
 {
-    return channelIsPairTail(ch) && channelIsPaired(self, ch);
+    return opalChannelIsPairTail(ch) && opalChannelIsPaired(self, ch);
 }
 
-static bool channelIsRhythm(const Opal* self, unsigned ch)
+static const OpalChannel* opalOperatorPitchChannel(const Opal* self, unsigned int slot)
+{
+    const unsigned int ch = opalOperatorOwner[slot];
+    const OpalChannel* const owner = &self->chan[ch];
+
+    if (opalChannelBorrowsPitch(self, ch))
+    {
+        return &self->chan[owner->pairIndex];
+    }
+    return owner;
+}
+
+static bool opalChannelIsRhythm(const Opal* self, unsigned int ch)
 {
     return self->rhythmMode && ch >= OPAL_BASS_DRUM_CHANNEL && ch < OPAL_CHANNELS_PER_BANK;
 }
 
-static unsigned channelPickAlgorithm(const Opal* self, unsigned ch)
+static unsigned int opalPairPickAlgorithm(const OpalChannel* lead, const OpalChannel* tail)
 {
-    const OpalChannel* chan = &self->chan[ch];
+    if (lead->connection)
+    {
+        return tail->connection ? OPAL_ALGORITHM_SOLO_PAIR : OPAL_ALGORITHM_SOLO_CHAIN;
+    }
+    if (tail->pairConnection)
+    {
+        return OPAL_ALGORITHM_TWO_PAIRS;
+    }
+    return tail->connection ? OPAL_ALGORITHM_CHAIN_SOLO : OPAL_ALGORITHM_CHAIN;
+}
 
-    if (channelIsRhythm(self, ch))
+static unsigned int opalChannelPickAlgorithm(const Opal* self, unsigned int ch)
+{
+    const OpalChannel* const chan = &self->chan[ch];
+
+    if (opalChannelIsRhythm(self, ch))
     {
         if (ch != OPAL_BASS_DRUM_CHANNEL)
         {
@@ -257,121 +302,121 @@ static unsigned channelPickAlgorithm(const Opal* self, unsigned ch)
         }
         return chan->connection ? OPAL_ALGORITHM_KICK_DIRECT : OPAL_ALGORITHM_KICK_FM;
     }
-    if (channelIsPaired(self, ch))
+    if (opalChannelIsPaired(self, ch))
     {
-        const OpalChannel* partner = &self->chan[chan->pairIndex];
-        const OpalChannel* lead = channelIsPairTail(ch) ? partner : chan;
-        const OpalChannel* tail = channelIsPairTail(ch) ? chan : partner;
-        return OPAL_ALGORITHM_CHAIN + 2u * lead->connection + tail->connection;
+        const OpalChannel* const partner = &self->chan[chan->pairIndex];
+        const OpalChannel* const lead = opalChannelIsPairTail(ch) ? partner : chan;
+        const OpalChannel* const tail = opalChannelIsPairTail(ch) ? chan : partner;
+        return opalPairPickAlgorithm(lead, tail);
     }
     return chan->connection ? OPAL_ALGORITHM_ADDITIVE : OPAL_ALGORITHM_FM;
 }
 
-static const OpalAlgorithm* channelAlgorithm(const OpalChannel* chan)
+static const OpalAlgorithm* opalChannelAlgorithm(const OpalChannel* chan)
 {
     return &opalAlgorithms[chan->algorithm];
 }
 
-static bool channelSpansPair(const OpalChannel* chan)
+static bool opalChannelSpansPair(const OpalChannel* chan)
 {
-    return channelAlgorithm(chan)->operatorCount == 4u;
+    return opalChannelAlgorithm(chan)->operatorCount == 4u;
 }
 
-static bool channelCarriesVoice(const OpalChannel* chan, unsigned ch)
+static bool opalChannelCarriesVoice(const OpalChannel* chan, unsigned int ch)
 {
-    return !channelSpansPair(chan) || channelIsPairTail(ch);
+    return !opalChannelSpansPair(chan) || opalChannelIsPairTail(ch);
 }
 
-static unsigned channelVoiceBase(const Opal* self, unsigned ch)
+static unsigned int opalChannelVoiceBase(const Opal* self, unsigned int ch)
 {
-    const OpalChannel* chan = &self->chan[ch];
-    if (channelSpansPair(chan) && channelIsPairTail(ch))
+    const OpalChannel* const chan = &self->chan[ch];
+    if (opalChannelSpansPair(chan) && opalChannelIsPairTail(ch))
     {
         return self->chan[chan->pairIndex].opSlot[0];
     }
     return chan->opSlot[0];
 }
 
-static bool algorithmFeedsBack(const OpalAlgorithm* algorithm, unsigned position)
+static bool opalAlgorithmFeedsBack(const OpalAlgorithm* algorithm, unsigned int position)
 {
     return position == 0 && algorithm->selfFeedback;
 }
 
-static bool algorithmChains(const OpalAlgorithm* algorithm, unsigned position)
+static bool opalAlgorithmChains(const OpalAlgorithm* algorithm, unsigned int position)
 {
     return ((algorithm->chainMask >> position) & 1u) != 0;
 }
 
-static bool algorithmHears(const OpalAlgorithm* algorithm, unsigned position)
+static bool opalAlgorithmHears(const OpalAlgorithm* algorithm, unsigned int position)
 {
     return ((algorithm->carrierMask >> position) & 1u) != 0;
 }
 
-static unsigned operatorVoicePosition(const Opal* self, unsigned slot)
+static unsigned int opalOperatorVoicePosition(const Opal* self, unsigned int slot)
 {
-    unsigned ch = operatorOwner[slot];
-    const OpalChannel* owner = &self->chan[ch];
-    unsigned position = slot == owner->opSlot[0] ? 0u : 1u;
+    const unsigned int ch = opalOperatorOwner[slot];
+    const OpalChannel* const owner = &self->chan[ch];
+    unsigned int position = slot == owner->opSlot[0] ? 0u : 1u;
 
-    if (channelSpansPair(owner) && channelIsPairTail(ch))
+    if (opalChannelSpansPair(owner) && opalChannelIsPairTail(ch))
     {
         position += 2u;
     }
     return position;
 }
 
-static int channelRoleView(const Opal* self, unsigned ch)
+static int opalChannelRoleView(const Opal* self, unsigned int ch)
 {
-    if (channelIsRhythm(self, ch))
+    if (opalChannelIsRhythm(self, ch))
     {
         return OPAL_CHANNEL_TYPE_DRUM;
     }
-    if (!channelIsPaired(self, ch))
+    if (!opalChannelIsPaired(self, ch))
     {
         return OPAL_CHANNEL_TYPE_2OP;
     }
-    return channelIsPairTail(ch) ? OPAL_CHANNEL_TYPE_4OP2 : OPAL_CHANNEL_TYPE_4OP;
+    return opalChannelIsPairTail(ch) ? OPAL_CHANNEL_TYPE_4OP2 : OPAL_CHANNEL_TYPE_4OP;
 }
 
 static void opalPublishRouting(Opal* self)
 {
-    for (unsigned slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
+    for (unsigned int slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
     {
-        const OpalAlgorithm* algorithm = channelAlgorithm(&self->chan[operatorOwner[slot]]);
-        unsigned position = operatorVoicePosition(self, slot);
+        const OpalAlgorithm* const algorithm = opalChannelAlgorithm(&self->chan[opalOperatorOwner[slot]]);
+        const unsigned int position = opalOperatorVoicePosition(self, slot);
         uint8_t source = OPAL_OP_NONE;
 
-        if (algorithmFeedsBack(algorithm, position))
+        if (opalAlgorithmFeedsBack(algorithm, position))
         {
             source = OPAL_MOD_OWN_FB;
         }
-        else if (algorithmChains(algorithm, position))
+        else if (opalAlgorithmChains(algorithm, position))
         {
             source = (uint8_t)(slot - OPAL_VOICE_STRIDE);
         }
         self->op[slot].modSource = source;
     }
 
-    for (unsigned ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
+    for (unsigned int ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
     {
-        OpalChannel* chan = &self->chan[ch];
-        const OpalAlgorithm* algorithm = channelAlgorithm(chan);
-        unsigned base = channelVoiceBase(self, ch);
-        unsigned entry = 0;
+        OpalChannel* const chan = &self->chan[ch];
+        const OpalAlgorithm* const algorithm = opalChannelAlgorithm(chan);
+        const unsigned int base = opalChannelVoiceBase(self, ch);
+        unsigned int entry = 0;
 
-        chan->chanType = channelRoleView(self, ch);
+        chan->chanType = opalChannelRoleView(self, ch);
         memset(chan->outSource, OPAL_OP_NONE, sizeof(chan->outSource));
-        if (!channelCarriesVoice(chan, ch))
+        if (!opalChannelCarriesVoice(chan, ch))
         {
             continue;
         }
-        for (unsigned position = 0; position < algorithm->operatorCount; position++)
+        for (unsigned int position = 0; position < algorithm->operatorCount; position++)
         {
-            if (!algorithmHears(algorithm, position))
+            if (!opalAlgorithmHears(algorithm, position))
             {
                 continue;
             }
-            for (unsigned copy = 0; copy < algorithm->gain; copy++)
+            for (unsigned int copy = 0; copy < algorithm->gain; copy++)
             {
                 chan->outSource[entry++] = (uint8_t)(base + OPAL_VOICE_STRIDE * position);
             }
@@ -381,107 +426,105 @@ static void opalPublishRouting(Opal* self)
 
 static void opalRefreshRouting(Opal* self)
 {
-    for (unsigned ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
+    for (unsigned int ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
     {
-        self->chan[ch].algorithm = (uint8_t)channelPickAlgorithm(self, ch);
+        self->chan[ch].algorithm = (uint8_t)opalChannelPickAlgorithm(self, ch);
     }
     opalPublishRouting(self);
 }
 
-static void channelKey(Opal* self, const OpalChannel* chan, unsigned slotCount, unsigned key)
+static void opalRefreshKeys(Opal* self)
 {
-    for (unsigned i = 0; i < slotCount; i++)
+    for (unsigned int slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
     {
-        OpalOperator* op = &self->op[chan->opSlot[i]];
-        op->key = (uint8_t)((op->key & 2u) | key);
+        OpalOperator* const op = &self->op[slot];
+        op->key = (uint8_t)((op->key & 2u) | opalOperatorPitchChannel(self, slot)->keyOn);
     }
 }
 
-static void channelLatchKeyScale(const Opal* self, OpalChannel* chan)
+static void opalChannelWriteFrequency(Opal* self, unsigned int ch, bool high, uint8_t val)
 {
-    unsigned noteBit = ((unsigned)chan->fNumber >> (self->noteSelect ? 8 : 9)) & 1u;
-    chan->latchedKeyScaleNumber = (uint8_t)(2u * chan->block + noteBit);
-}
+    OpalChannel* const chan = &self->chan[ch];
 
-static void channelWriteFrequency(Opal* self, unsigned ch, bool high, uint8_t val)
-{
-    OpalChannel* chan = &self->chan[ch];
-
-    if (high)
-    {
-        chan->fNumber = (uint16_t)((chan->fNumber & 0xFFu) | ((val & 3u) << 8));
-        chan->block = (uint8_t)((val >> 2) & 7u);
-    }
-    else
+    if (!high)
     {
         chan->fNumber = (uint16_t)((chan->fNumber & 0x300u) | val);
-    }
-
-    if (channelBorrowsPitch(self, ch))
-    {
         return;
     }
-
-    channelLatchKeyScale(self, chan);
-    if (high)
-    {
-        channelKey(self, chan, channelIsPaired(self, ch) ? 4u : 2u, (val >> 5) & 1u);
-    }
+    chan->fNumber = (uint16_t)((chan->fNumber & 0xFFu) | ((val & 3u) << 8));
+    chan->block = (uint8_t)((val >> 2) & 7u);
+    chan->keyOn = (uint8_t)((val >> 5) & 1u);
+    opalRefreshKeys(self);
 }
 
-static void channelWriteConnection(Opal* self, unsigned ch, uint8_t val)
+static void opalChannelWriteFeedback(Opal* self, unsigned int ch, uint8_t val)
 {
-    OpalChannel* chan = &self->chan[ch];
-    unsigned sides = self->newMode ? (val >> 4) & OPAL_OUTPUT_BOTH_SIDES : OPAL_OUTPUT_BOTH_SIDES;
-    chan->outputEnable = (uint8_t)sides;
+    OpalChannel* const chan = &self->chan[ch];
     chan->feedback = (uint8_t)((val >> 1) & 7u);
-    chan->connection = (uint8_t)(val & 1u);
+    chan->pairConnection = (uint8_t)(val & 1u);
     opalRefreshRouting(self);
+}
+
+static void opalChannelWriteConnection(Opal* self, unsigned int ch, uint8_t val)
+{
+    OpalChannel* const chan = &self->chan[ch];
+    const unsigned int sides = self->newMode ? (val >> 4) & OPAL_OUTPUT_BOTH_SIDES : OPAL_OUTPUT_BOTH_SIDES;
+    chan->outputEnable = (uint8_t)sides;
+    chan->connection = (uint8_t)(val & 1u);
+    opalChannelWriteFeedback(self, ch, val);
 }
 
 static void opalWritePairing(Opal* self, uint8_t val)
 {
-    unsigned enabled = val & OPAL_PAIR_ENABLE_MASK;
-    unsigned released = self->pairEnable & ~enabled;
-
-    self->pairEnable = (uint8_t)enabled;
-    for (unsigned ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
-    {
-        if (channelIsPairTail(ch) && ((released >> channelPairBit(ch)) & 1u))
-        {
-            channelLatchKeyScale(self, &self->chan[ch]);
-        }
-    }
+    self->pairEnable = (uint8_t)(val & OPAL_PAIR_ENABLE_MASK);
+    opalRefreshKeys(self);
     opalRefreshRouting(self);
 }
 
-static void operatorWrite(const Opal* self, OpalOperator* op, unsigned group, uint8_t val)
+static void opalOperatorWrite(const Opal* self, OpalOperator* op, unsigned int group, uint8_t val)
 {
     switch (group)
     {
         case 0x20:
+        {
             op->tremolo = (uint8_t)(val >> 7);
             op->vibrato = (uint8_t)((val >> 6) & 1u);
             op->sustainHold = (uint8_t)((val >> 5) & 1u);
             op->keyScaleRate = (uint8_t)((val >> 4) & 1u);
             op->multiple = (uint8_t)(val & 15u);
             break;
+        }
         case 0x40:
+        {
             op->keyScaleLevel = (uint8_t)(val >> 6);
             op->totalLevel = (uint8_t)(val & 63u);
             break;
+        }
         case 0x60:
+        {
             op->attackRate = (uint8_t)(val >> 4);
             op->decayRate = (uint8_t)(val & 15u);
             break;
+        }
         case 0x80:
+        {
             op->sustainLevel = (uint8_t)(val >> 4);
             op->releaseRate = (uint8_t)(val & 15u);
             break;
+        }
         default:
+        {
             op->waveform = (uint8_t)(val & (self->newMode ? OPAL_WAVEFORM_MASK_NEW : OPAL_WAVEFORM_MASK_OPL2));
             break;
+        }
     }
+}
+
+static void opalRefreshTremolo(Opal* self)
+{
+    const unsigned int position = self->tremoloPosition;
+    const unsigned int triangle = position < OPAL_TREMOLO_PEAK ? position : OPAL_TREMOLO_STEPS - position;
+    self->tremoloLevel = (uint8_t)(triangle >> (self->tremoloDepth ? 2 : 4));
 }
 
 static void opalWriteRhythm(Opal* self, uint8_t val)
@@ -489,11 +532,12 @@ static void opalWriteRhythm(Opal* self, uint8_t val)
     self->tremoloDepth = (uint8_t)(val >> 7);
     self->vibratoDepth = (uint8_t)((val >> 6) & 1u);
     self->rhythmMode = (uint8_t)((val >> 5) & 1u);
+    opalRefreshTremolo(self);
 
-    for (unsigned i = 0; i < 6; i++)
+    for (unsigned int i = 0; i < 6; i++)
     {
-        OpalOperator* op = &self->op[OPAL_RHYTHM_FIRST_SLOT + i];
-        unsigned key = self->rhythmMode ? (val >> rhythmKeyBit[i]) & 1u : 0u;
+        OpalOperator* const op = &self->op[OPAL_RHYTHM_FIRST_SLOT + i];
+        const unsigned int key = self->rhythmMode ? (val >> opalRhythmKeyBit[i]) & 1u : 0u;
         op->key = (uint8_t)((op->key & 1u) | (key << 1));
     }
     opalRefreshRouting(self);
@@ -507,7 +551,7 @@ static void opalWriteTimerControl(Opal* self, uint8_t val)
         return;
     }
 
-    unsigned started = (unsigned)val & ~(unsigned)self->timerControl;
+    const unsigned int started = (unsigned int)val & ~(unsigned int)self->timerControl;
     if (started & 1u)
     {
         self->timerCount[0] = self->timer[0];
@@ -524,137 +568,173 @@ static void opalWriteTimerControl(Opal* self, uint8_t val)
     }
 }
 
-static void opalWriteControl(Opal* self, unsigned reg, uint8_t val)
+static void opalWriteControl(Opal* self, unsigned int reg, uint8_t val)
 {
     switch (reg)
     {
         case 0x001:
+        {
             self->waveSelectEnable = (uint8_t)((val >> 5) & 1u);
             break;
+        }
         case 0x002:
+        {
             self->timer[0] = val;
             break;
+        }
         case 0x003:
+        {
             self->timer[1] = val;
             break;
+        }
         case 0x004:
+        {
             opalWriteTimerControl(self, val);
             break;
+        }
         case 0x008:
+        {
             self->noteSelect = (uint8_t)((val >> 6) & 1u);
             self->compositeSine = (uint8_t)(val >> 7);
             break;
+        }
         case OPAL_FOUR_OP_REGISTER:
+        {
             opalWritePairing(self, val);
             break;
+        }
         case OPAL_NEW_REGISTER:
+        {
             self->newMode = (uint8_t)(val & 1u);
             break;
+        }
         default:
+        {
             break;
+        }
+    }
+}
+
+static void opalStoreRegister(Opal* self, unsigned int reg, uint8_t val)
+{
+    const unsigned int bank = reg >> 8;
+    const unsigned int addr = reg & 0xFFu;
+
+    if (addr < 0x20u)
+    {
+        return;
+    }
+    if (addr < 0xA0u || addr >= 0xE0u)
+    {
+        const unsigned int row = (addr & 0x1Fu) >> 3;
+        const unsigned int column = addr & 7u;
+        if (row < 3 && column < 6)
+        {
+            OpalOperator* const op = &self->op[bank * OPAL_OPERATORS_PER_BANK + row * 6 + column];
+            opalOperatorWrite(self, op, addr & 0xE0u, val);
+        }
+    }
+    else if (addr < 0xD0u && opalChannelByAddress[addr & 0x0Fu] != OPAL_CH_NONE)
+    {
+        const unsigned int ch = bank * OPAL_CHANNELS_PER_BANK + opalChannelByAddress[addr & 0x0Fu];
+        const unsigned int group = addr & 0xF0u;
+        if (group == 0xC0u)
+        {
+            opalChannelWriteConnection(self, ch, val);
+        }
+        else
+        {
+            opalChannelWriteFrequency(self, ch, group == 0xB0u, val);
+        }
+    }
+    else if ((addr & 0xF0u) == 0xC0u && opalFeedbackByAddress[addr & 0x0Fu] != OPAL_CH_NONE)
+    {
+        opalChannelWriteFeedback(self, opalFeedbackByAddress[addr & 0x0Fu], val);
     }
 }
 
 static void opalWrite(Opal* self, uint16_t regNum, uint8_t val)
 {
-    unsigned reg = regNum & 0x1FFu;
+    unsigned int reg = regNum & 0x1FFu;
     if (!self->newMode && reg != OPAL_NEW_REGISTER)
     {
         reg &= 0xFFu;
     }
 
-    unsigned bank = reg >> 8;
-    unsigned addr = reg & 0xFFu;
-
-    if (addr < 0x20u)
+    if ((reg & 0xFFu) < 0x20u)
     {
         opalWriteControl(self, reg, val);
+        opalStoreRegister(self, self->latchedRegister, self->latchedValue);
+        return;
     }
-    else if (addr < 0xA0u || addr >= 0xE0u)
-    {
-        unsigned row = (addr & 0x1Fu) >> 3;
-        unsigned column = addr & 7u;
-        if (row < 3 && column < 6)
-        {
-            OpalOperator* op = &self->op[bank * OPAL_OPERATORS_PER_BANK + row * 6 + column];
-            operatorWrite(self, op, addr & 0xE0u, val);
-        }
-    }
-    else if (reg == OPAL_RHYTHM_REGISTER)
+
+    self->latchedRegister = (uint16_t)reg;
+    self->latchedValue = val;
+    if (reg == OPAL_RHYTHM_REGISTER)
     {
         opalWriteRhythm(self, val);
     }
-    else if (addr < 0xD0u && (addr & 0x0Fu) < OPAL_CHANNELS_PER_BANK)
-    {
-        unsigned ch = bank * OPAL_CHANNELS_PER_BANK + (addr & 0x0Fu);
-        unsigned group = addr & 0xF0u;
-        if (group == 0xC0u)
-        {
-            channelWriteConnection(self, ch, val);
-        }
-        else
-        {
-            channelWriteFrequency(self, ch, group == 0xB0u, val);
-        }
-    }
+    opalStoreRegister(self, reg, val);
 }
 
 static void opalApplyQueuedWrite(Opal* self)
 {
-    OpalQueuedWrite entry = self->queue[self->queueHead];
+    const OpalQueuedWrite entry = self->queue[self->queueHead];
     self->queueHead = (uint16_t)((self->queueHead + 1u) % OPAL_WRITEBUF_SIZE);
     self->queueCount = (uint16_t)(self->queueCount - 1u);
     opalWrite(self, entry.regNum, entry.value);
 }
 
-static const OpalChannel* operatorPitchChannel(const Opal* self, unsigned slot)
+static unsigned int opalChannelKeyScaleNumber(const Opal* self, const OpalChannel* chan)
 {
-    unsigned ch = operatorOwner[slot];
-    const OpalChannel* owner = &self->chan[ch];
-
-    if (channelBorrowsPitch(self, ch))
-    {
-        return &self->chan[owner->pairIndex];
-    }
-    return owner;
+    const unsigned int noteBit = ((unsigned int)chan->fNumber >> (self->noteSelect ? 8 : 9)) & 1u;
+    return 2u * chan->block + noteBit;
 }
 
-static unsigned channelKeyScaleAttenuation(const OpalChannel* chan)
+static unsigned int opalChannelKeyScaleAttenuation(const OpalChannel* chan)
 {
-    int attenuation = 4 * kslRom[chan->fNumber >> 6] - 32 * (8 - chan->block);
-    return attenuation > 0 ? (unsigned)attenuation : 0u;
+    const int attenuation = 4 * opalKslRom[chan->fNumber >> 6] - 32 * (8 - chan->block);
+    return attenuation > 0 ? (unsigned int)attenuation : 0u;
 }
 
-static unsigned operatorKeyScaleLevel(const OpalOperator* op, const OpalChannel* pitch)
+static unsigned int opalOperatorKeyScaleLevel(const OpalOperator* op, const OpalChannel* pitch)
 {
-    unsigned full = channelKeyScaleAttenuation(pitch);
+    const unsigned int full = opalChannelKeyScaleAttenuation(pitch);
 
     switch (op->keyScaleLevel)
     {
         case 1:
+        {
             return full / 2u;
+        }
         case 2:
+        {
             return full / 4u;
+        }
         case 3:
+        {
             return full;
+        }
         default:
+        {
             return 0;
+        }
     }
 }
 
 static OpalEnvelopeTime opalEnvelopeTime(const Opal* self)
 {
     OpalEnvelopeTime time;
-    uint64_t pairs = self->chipSamples >> 1;
+    const uint64_t pairs = self->chipSamples >> 1;
 
     time.odd = (self->chipSamples & 1u) != 0;
     time.count = pairs < 2u ? 0u : (pairs - 2u) % OPAL_ENVELOPE_PERIOD + 1u;
     return time;
 }
 
-static bool envelopeSlowStepDue(uint64_t count, unsigned group, unsigned fraction)
+static bool opalEnvelopeSlowStepDue(uint64_t count, unsigned int group, unsigned int fraction)
 {
-    uint64_t period = UINT64_C(1) << (OPAL_RATE_FAST / 4u - group);
+    const uint64_t period = UINT64_C(1) << (OPAL_RATE_FAST / 4u - group);
 
     if (count % period == period / 2u)
     {
@@ -667,9 +747,9 @@ static bool envelopeSlowStepDue(uint64_t count, unsigned group, unsigned fractio
     return (fraction & 1u) && count % (4u * period) == 2u * period;
 }
 
-static unsigned operatorEnvelopeSpeed(unsigned registerRate, unsigned actualRate, OpalEnvelopeTime time)
+static unsigned int opalOperatorEnvelopeSpeed(unsigned int registerRate, unsigned int actualRate, OpalEnvelopeTime time)
 {
-    unsigned fraction = actualRate & 3u;
+    const unsigned int fraction = actualRate & 3u;
 
     if (registerRate == 0)
     {
@@ -681,25 +761,25 @@ static unsigned operatorEnvelopeSpeed(unsigned registerRate, unsigned actualRate
     }
     if (actualRate >= OPAL_RATE_FAST)
     {
-        unsigned pairPosition = (unsigned)(time.count & 3u);
-        unsigned spread = ((pairPosition & 1u) << 1) | (pairPosition >> 1);
-        unsigned pairUnits = (spread < fraction ? 2u : 1u) << ((actualRate - OPAL_RATE_FAST) >> 2);
+        const unsigned int pairPosition = (unsigned int)(time.count & 3u);
+        const unsigned int spread = ((pairPosition & 1u) << 1) | (pairPosition >> 1);
+        const unsigned int pairUnits = (spread < fraction ? 2u : 1u) << ((actualRate - OPAL_RATE_FAST) >> 2);
         return (pairUnits >> 1) | (time.odd ? pairUnits & 1u : 0u);
     }
-    if (time.odd && envelopeSlowStepDue(time.count, actualRate >> 2, fraction))
+    if (time.odd && opalEnvelopeSlowStepDue(time.count, actualRate >> 2, fraction))
     {
         return 1;
     }
     return 0;
 }
 
-static bool operatorEnvelope(OpalOperator* op, const OpalChannel* pitch, OpalEnvelopeTime time)
+static bool opalOperatorEnvelope(OpalOperator* op, unsigned int keyScale, OpalEnvelopeTime time)
 {
-    bool keyActive = op->key != 0;
+    const bool keyActive = op->key != 0;
     int stage = op->envelopeStage;
-    bool keyOn = keyActive && stage == OPAL_ENVELOPE_STAGE_RELEASE;
-    unsigned level = op->envelope;
-    unsigned rate = op->releaseRate;
+    const bool keyOn = keyActive && stage == OPAL_ENVELOPE_STAGE_RELEASE;
+    unsigned int level = op->envelope;
+    unsigned int rate = op->releaseRate;
 
     if (keyOn || stage == OPAL_ENVELOPE_STAGE_ATTACK)
     {
@@ -714,13 +794,12 @@ static bool operatorEnvelope(OpalOperator* op, const OpalChannel* pitch, OpalEnv
         rate = 0;
     }
 
-    unsigned keyScale = pitch->latchedKeyScaleNumber;
-    unsigned rateOffset = op->keyScaleRate ? keyScale : keyScale >> 2;
-    unsigned actualRate = 4u * rate + rateOffset;
-    bool instant = actualRate >= OPAL_RATE_INSTANT;
-    unsigned speed = operatorEnvelopeSpeed(rate, actualRate, time);
-    unsigned sustainBand = op->sustainLevel == 15 ? 31u : op->sustainLevel;
-    bool offZone = level >= OPAL_ENVELOPE_OFF_ZONE;
+    const unsigned int rateOffset = op->keyScaleRate ? keyScale : keyScale >> 2;
+    const unsigned int actualRate = 4u * rate + rateOffset;
+    const bool instant = actualRate >= OPAL_RATE_INSTANT;
+    const unsigned int speed = opalOperatorEnvelopeSpeed(rate, actualRate, time);
+    const unsigned int sustainBand = op->sustainLevel == 15 ? 31u : op->sustainLevel;
+    const bool offZone = level >= OPAL_ENVELOPE_OFF_ZONE;
 
     if (keyOn)
     {
@@ -768,41 +847,41 @@ static bool operatorEnvelope(OpalOperator* op, const OpalChannel* pitch, OpalEnv
     return keyOn;
 }
 
-static uint32_t operatorIncrement(const Opal* self, const OpalOperator* op, const OpalChannel* pitch)
+static uint32_t opalOperatorIncrement(const Opal* self, const OpalOperator* op, const OpalChannel* pitch)
 {
     int fNumber = pitch->fNumber;
 
     if (op->vibrato)
     {
-        int fNumberHigh = fNumber >> 7;
-        int depthShift = self->vibratoDepth ? 0 : 1;
-        unsigned position = ((unsigned)self->sampleCounter >> 10) & 7u;
-        const OpalVibratoStep* step = &vibratoSteps[position];
-        int magnitude = ((fNumberHigh * (int)step->halves) >> 1) >> depthShift;
+        const int fNumberHigh = fNumber >> 7;
+        const int depthShift = self->vibratoDepth ? 0 : 1;
+        const unsigned int position = ((unsigned int)self->sampleCounter >> 10) & 7u;
+        const OpalVibratoStep* const step = &opalVibratoSteps[position];
+        const int magnitude = ((fNumberHigh * (int)step->halves) >> 1) >> depthShift;
         fNumber += step->negative ? -magnitude : magnitude;
     }
 
-    uint32_t base = ((uint32_t)fNumber << pitch->block) >> 1;
-    return (base * mulTimes2[op->multiple]) >> 1;
+    const uint32_t base = ((uint32_t)fNumber << pitch->block) >> 1;
+    return (base * opalMulTimes2[op->multiple]) >> 1;
 }
 
-static unsigned opalCymbalBit(const Opal* self)
+static unsigned int opalCymbalBit(const Opal* self)
 {
-    unsigned hat = self->hiHatPhase;
-    unsigned cymbal = self->cymbalPhase;
+    const unsigned int hat = self->hiHatPhase;
+    const unsigned int cymbal = self->cymbalPhase;
     return (((hat >> 2) ^ (hat >> 7)) | ((hat >> 3) ^ (cymbal >> 5)) | ((cymbal >> 3) ^ (cymbal >> 5))) & 1u;
 }
 
-static unsigned opalRhythmPhase(Opal* self, unsigned slot, unsigned phase, unsigned noiseBit)
+static unsigned int opalRhythmPhase(Opal* self, unsigned int slot, unsigned int phase, unsigned int noiseBit)
 {
     if (slot == OPAL_HI_HAT_SLOT)
     {
-        unsigned cymbalBit = opalCymbalBit(self);
+        const unsigned int cymbalBit = opalCymbalBit(self);
         return (cymbalBit << 9) | ((cymbalBit ^ noiseBit) ? OPAL_HI_HAT_PHASE_NOISY : OPAL_HI_HAT_PHASE_QUIET);
     }
     if (slot == OPAL_SNARE_SLOT)
     {
-        unsigned hatBit = ((unsigned)self->hiHatPhase >> 8) & 1u;
+        const unsigned int hatBit = ((unsigned int)self->hiHatPhase >> 8) & 1u;
         return (hatBit << 9) | ((hatBit ^ noiseBit) << 8);
     }
     if (slot == OPAL_CYMBAL_SLOT)
@@ -813,113 +892,156 @@ static unsigned opalRhythmPhase(Opal* self, unsigned slot, unsigned phase, unsig
     return phase;
 }
 
-static OpalWave operatorWave(unsigned phase, unsigned waveform)
+static uint16_t opalSineAttenuation(unsigned int phase)
 {
-    bool secondHalf = (phase & 0x200u) != 0;
-    bool secondQuarter = (phase & 0x100u) != 0;
-    unsigned halfPosition = phase & 0x1FFu;
-    unsigned quarterPosition = phase & 0xFFu;
-    uint16_t sine = logSinTable[secondQuarter ? 0xFFu - quarterPosition : quarterPosition];
-    unsigned eighthPosition = 2u * (phase & 0x7Fu);
-    uint16_t fastSine = logSinTable[(phase & 0x80u) ? 254u - eighthPosition : eighthPosition];
+    const unsigned int quarterPosition = phase & 0xFFu;
+    return opalLogSinTable[(phase & 0x100u) ? 0xFFu - quarterPosition : quarterPosition];
+}
+
+static OpalWave opalOperatorWave(unsigned int phase, unsigned int waveform)
+{
+    const bool secondHalf = (phase & 0x200u) != 0;
+    const bool secondQuarter = (phase & 0x100u) != 0;
+    const unsigned int halfPosition = phase & 0x1FFu;
+    const unsigned int quarterPosition = phase & 0xFFu;
+    const uint16_t sine = opalSineAttenuation(phase);
+    const uint16_t fastSine = opalSineAttenuation(2u * phase);
     OpalWave wave = {0, false, false};
 
     switch (waveform)
     {
         case 0:
+        {
             wave.attenuation = sine;
             wave.negative = secondHalf;
             break;
+        }
         case 1:
+        {
             wave.attenuation = sine;
             wave.silent = secondHalf;
             break;
+        }
         case 2:
+        {
             wave.attenuation = sine;
             break;
+        }
         case 3:
-            wave.attenuation = logSinTable[quarterPosition];
+        {
+            wave.attenuation = opalLogSinTable[quarterPosition];
             wave.silent = secondQuarter;
             break;
+        }
         case 4:
+        {
             wave.attenuation = fastSine;
             wave.negative = !secondHalf && secondQuarter;
             wave.silent = secondHalf;
             break;
+        }
         case 5:
+        {
             wave.attenuation = fastSine;
             wave.silent = secondHalf;
             break;
+        }
         case 6:
+        {
             wave.negative = secondHalf;
             break;
+        }
         default:
+        {
             wave.attenuation = (uint16_t)(8u * (secondHalf ? 0x1FFu - halfPosition : halfPosition));
             wave.negative = secondHalf;
             break;
+        }
     }
     return wave;
 }
 
-static int16_t operatorOutput(OpalWave wave, unsigned attenuation)
+static int16_t opalOperatorOutput(OpalWave wave, unsigned int attenuation)
 {
     if (wave.silent)
     {
         return 0;
     }
 
-    unsigned level = wave.attenuation + 8u * attenuation;
+    const unsigned int level = wave.attenuation + 8u * attenuation;
     int magnitude = 0;
     if (level < OPAL_AUDIBLE_LEVEL_LIMIT)
     {
-        unsigned mantissa = OPAL_EXPONENT_IMPLICIT_ONE + exponentRom[0xFFu - (level & 0xFFu)];
+        const unsigned int mantissa = OPAL_EXPONENT_IMPLICIT_ONE + opalExponentRom[0xFFu - (level & 0xFFu)];
         magnitude = (int)((2u * mantissa) >> (level >> 8));
     }
     return (int16_t)(wave.negative ? -magnitude - 1 : magnitude);
 }
 
-static int32_t operatorModulation(const Opal* self, unsigned slot)
+static unsigned int opalOperatorBankChannel(unsigned int slot)
 {
-    const OpalChannel* owner = &self->chan[operatorOwner[slot]];
-    const OpalAlgorithm* algorithm = channelAlgorithm(owner);
-    unsigned position = operatorVoicePosition(self, slot);
+    return opalOperatorOwner[slot] % OPAL_CHANNELS_PER_BANK;
+}
 
-    if (algorithmFeedsBack(algorithm, position))
+static int32_t opalOperatorModulation(const Opal* self, unsigned int slot)
+{
+    const OpalChannel* const owner = &self->chan[opalOperatorOwner[slot]];
+    const OpalAlgorithm* const algorithm = opalChannelAlgorithm(owner);
+    const unsigned int position = opalOperatorVoicePosition(self, slot);
+
+    if (opalAlgorithmFeedsBack(algorithm, position))
     {
-        const OpalOperator* op = &self->op[slot];
+        const int16_t* const history = self->feedbackHistory[opalOperatorBankChannel(slot)];
         if (owner->feedback == 0)
         {
             return 0;
         }
-        return opalFloorShift((int32_t)op->out + op->prevOut, 9u - owner->feedback);
+        return opalFloorShift((int32_t)history[OPAL_FEEDBACK_NEAR_TAP] + history[OPAL_FEEDBACK_FAR_TAP], 9u - owner->feedback);
     }
-    if (algorithmChains(algorithm, position))
+    if (opalAlgorithmChains(algorithm, position))
     {
         return self->op[slot - OPAL_VOICE_STRIDE].out;
     }
     return 0;
 }
 
-static void operatorTurn(Opal* self, unsigned slot, OpalEnvelopeTime time)
+static bool opalOperatorFeedsHistory(const Opal* self, unsigned int slot)
 {
-    OpalOperator* op = &self->op[slot];
-    const OpalChannel* pitch = operatorPitchChannel(self, slot);
+    const bool leadsChannel = slot == self->chan[opalOperatorOwner[slot]].opSlot[0];
+    const bool unrecordedDrum = self->rhythmMode && (slot == OPAL_HI_HAT_SLOT || slot == OPAL_TOM_SLOT);
+    return leadsChannel && !unrecordedDrum;
+}
 
-    unsigned attenuation = op->envelope + 4u * op->totalLevel + operatorKeyScaleLevel(op, pitch);
+static void opalOperatorRecordFeedback(Opal* self, unsigned int slot)
+{
+    int16_t* const history = self->feedbackHistory[opalOperatorBankChannel(slot)];
+    memmove(history + 1, history, (OPAL_FEEDBACK_DEPTH - 1) * sizeof(history[0]));
+    history[0] = self->op[slot].out;
+}
+
+static void opalOperatorTurn(Opal* self, unsigned int slot, OpalEnvelopeTime time)
+{
+    OpalOperator* const op = &self->op[slot];
+    const OpalChannel* const pitch = opalOperatorPitchChannel(self, slot);
+
+    unsigned int attenuation = op->envelope + 4u * op->totalLevel + opalOperatorKeyScaleLevel(op, pitch);
     if (op->tremolo)
     {
         attenuation += self->tremoloLevel;
     }
     op->egOut = (uint16_t)attenuation;
 
-    bool restart = operatorEnvelope(op, pitch, time);
+    const bool restart = opalOperatorEnvelope(op, opalChannelKeyScaleNumber(self, pitch), time);
 
-    unsigned phase = (op->phase >> 9) & 0xFFFFu;
-    uint32_t increment = operatorIncrement(self, op, pitch);
+    unsigned int phase = (op->phase >> 9) & 0xFFFFu;
+    const uint32_t increment = opalOperatorIncrement(self, op, pitch);
     op->phase = restart ? increment : op->phase + increment;
 
-    unsigned noiseBit = self->noise & 1u;
-    self->noise = (self->noise >> 1) | (((self->noise ^ (self->noise >> 14)) & 1u) << 22);
+    const unsigned int noiseBit = self->noise & 1u;
+    if (slot % OPAL_SLOTS_PER_NOISE_STEP == OPAL_SLOTS_PER_NOISE_STEP - 1u)
+    {
+        self->noise = (self->noise >> 1) | (((self->noise ^ (self->noise >> 14)) & 1u) << 22);
+    }
 
     if (slot == OPAL_HI_HAT_SLOT)
     {
@@ -930,48 +1052,47 @@ static void operatorTurn(Opal* self, unsigned slot, OpalEnvelopeTime time)
         phase = opalRhythmPhase(self, slot, phase, noiseBit);
     }
 
-    int32_t modulation = operatorModulation(self, slot);
-    unsigned finalPhase = (unsigned)((int32_t)phase + modulation) & 0x3FFu;
+    const int32_t modulation = opalOperatorModulation(self, slot);
+    const unsigned int finalPhase = (unsigned int)((int32_t)phase + modulation) & 0x3FFu;
 
-    op->prevOut = op->out;
-    op->out = operatorOutput(operatorWave(finalPhase, op->waveform), attenuation);
+    op->out = opalOperatorOutput(opalOperatorWave(finalPhase, op->waveform), attenuation);
+    if (opalOperatorFeedsHistory(self, slot))
+    {
+        opalOperatorRecordFeedback(self, slot);
+    }
 }
 
-static int32_t channelVoiceSum(const Opal* self, unsigned ch)
+static int32_t opalChannelOutput(const Opal* self, unsigned int ch)
 {
-    const OpalChannel* chan = &self->chan[ch];
-    const OpalAlgorithm* algorithm = channelAlgorithm(chan);
-    unsigned base = channelVoiceBase(self, ch);
+    const OpalChannel* const chan = &self->chan[ch];
+    const OpalAlgorithm* const algorithm = opalChannelAlgorithm(chan);
     int32_t sum = 0;
 
-    if (!channelCarriesVoice(chan, ch))
+    for (unsigned int i = 0; i < OPAL_OPERATORS_PER_CHANNEL; i++)
     {
-        return 0;
-    }
-    for (unsigned position = 0; position < algorithm->operatorCount; position++)
-    {
-        if (algorithmHears(algorithm, position))
+        const unsigned int slot = chan->opSlot[i];
+        if (opalAlgorithmHears(algorithm, opalOperatorVoicePosition(self, slot)))
         {
-            sum += self->op[base + OPAL_VOICE_STRIDE * position].out;
+            sum += self->op[slot].out;
         }
     }
     return sum * algorithm->gain;
 }
 
-static int32_t opalMix(const Opal* self, unsigned side)
+static int32_t opalMix(const Opal* self, unsigned int side)
 {
     int32_t sum = 0;
 
-    for (unsigned ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
+    for (unsigned int ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
     {
-        const OpalChannel* chan = &self->chan[ch];
+        const OpalChannel* const chan = &self->chan[ch];
         if (!((chan->outputEnable >> side) & 1u))
         {
             continue;
         }
 
-        int32_t gain = side ? chan->rightPan : chan->leftPan;
-        sum += opalFloorShift(channelVoiceSum(self, ch) * gain, 8);
+        const int32_t gain = side ? chan->rightPan : chan->leftPan;
+        sum += opalFloorShift(opalChannelOutput(self, ch) * gain, 8);
     }
     return sum;
 }
@@ -983,9 +1104,7 @@ static void opalCloseSample(Opal* self)
     {
         self->tremoloPosition = (uint8_t)((self->tremoloPosition + 1u) % OPAL_TREMOLO_STEPS);
     }
-    unsigned position = self->tremoloPosition;
-    unsigned triangle = position < OPAL_TREMOLO_PEAK ? position : OPAL_TREMOLO_STEPS - position;
-    self->tremoloLevel = (uint8_t)(triangle >> (self->tremoloDepth ? 2 : 4));
+    opalRefreshTremolo(self);
 
     if ((self->sampleCounter & 3u) == 0)
     {
@@ -996,35 +1115,36 @@ static void opalCloseSample(Opal* self)
         opalTickTimer(self, 1);
     }
 
-    while (self->queueCount > 0 && self->queue[self->queueHead].due <= self->chipSamples)
+    while (self->queueCount > 0 && self->nextDue <= self->chipSamples)
     {
         opalApplyQueuedWrite(self);
+        self->nextDue += OPAL_WRITEBUF_DELAY;
     }
     self->chipSamples++;
 }
 
 static void opalOutput(Opal* self, int16_t* left, int16_t* right)
 {
-    OpalEnvelopeTime time = opalEnvelopeTime(self);
+    const OpalEnvelopeTime time = opalEnvelopeTime(self);
     int32_t leftSum = 0;
     int32_t rightSum = 0;
 
-    for (unsigned slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
+    for (unsigned int slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
     {
-        operatorTurn(self, slot, time);
-        if (slot == OPAL_LEFT_SUM_SLOT)
-        {
-            leftSum = opalMix(self, 0);
-        }
-        else if (slot == OPAL_RIGHT_SUM_SLOT)
+        opalOperatorTurn(self, slot, time);
+        if (slot == OPAL_RIGHT_SUM_SLOT)
         {
             rightSum = opalMix(self, 1);
         }
+        else if (slot == OPAL_LEFT_SUM_SLOT)
+        {
+            leftSum = opalMix(self, 0);
+        }
     }
 
-    *left = opalSaturate(leftSum);
-    *right = opalSaturate(self->pendingRight);
-    self->pendingRight = rightSum;
+    *left = opalSaturate(self->pendingLeft);
+    *right = opalSaturate(rightSum);
+    self->pendingLeft = leftSum;
     opalCloseSample(self);
 }
 
@@ -1038,7 +1158,7 @@ void opalSample(Opal* self, int16_t* left, int16_t* right)
         self->sampleAccum -= self->sampleRate;
     }
 
-    int32_t fract = (int32_t)(((int64_t)self->sampleAccum * 65536 + self->sampleRate / 2) / self->sampleRate);
+    const int32_t fract = (int32_t)(((int64_t)self->sampleAccum * 65536 + self->sampleRate / 2) / self->sampleRate);
     *left = opalInterpolate(self->lastOutput[0], self->currOutput[0], fract);
     *right = opalInterpolate(self->lastOutput[1], self->currOutput[1], fract);
 
@@ -1067,7 +1187,7 @@ uint8_t opalReadStatus(Opal* self)
 
 void opalPan(Opal* self, uint16_t channel, uint8_t pan)
 {
-    uint16_t chanNum = (uint16_t)((channel & 0xFF) + ((channel & 0x100) ? 9 : 0));
+    const uint16_t chanNum = (uint16_t)((channel & 0xFF) + ((channel & 0x100) ? 9 : 0));
     if (chanNum >= OPAL_CHANNEL_COUNT)
     {
         return;
@@ -1078,7 +1198,7 @@ void opalPan(Opal* self, uint16_t channel, uint8_t pan)
         pan = 127;
     }
 
-    OpalChannel* chan = &self->chan[chanNum];
+    OpalChannel* const chan = &self->chan[chanNum];
     chan->leftPan = (uint16_t)(pan <= 64 ? 256 : (256 * (127 - pan)) / 63);
     chan->rightPan = (uint16_t)(pan >= 64 ? 256 : (256 * pan) / 64);
 }
@@ -1087,13 +1207,13 @@ void opalInit(Opal* self, int sampleRate)
 {
     memset(self, 0, sizeof(*self));
 
-    for (unsigned ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
+    for (unsigned int ch = 0; ch < OPAL_CHANNEL_COUNT; ch++)
     {
-        OpalChannel* chan = &self->chan[ch];
-        unsigned bank = ch / OPAL_CHANNELS_PER_BANK;
-        unsigned local = ch % OPAL_CHANNELS_PER_BANK;
-        unsigned first = bank * OPAL_OPERATORS_PER_BANK + (local / 3) * 6 + local % 3;
-        bool leads = local < 3;
+        OpalChannel* const chan = &self->chan[ch];
+        const unsigned int bank = ch / OPAL_CHANNELS_PER_BANK;
+        const unsigned int local = ch % OPAL_CHANNELS_PER_BANK;
+        const unsigned int first = bank * OPAL_OPERATORS_PER_BANK + (local / 3) * 6 + local % 3;
+        const bool leads = local < 3;
 
         chan->opSlot[0] = (uint8_t)first;
         chan->opSlot[1] = (uint8_t)(first + 3);
@@ -1105,15 +1225,16 @@ void opalInit(Opal* self, int sampleRate)
         chan->outputEnable = OPAL_OUTPUT_BOTH_SIDES;
     }
 
-    for (unsigned slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
+    for (unsigned int slot = 0; slot < OPAL_OPERATOR_COUNT; slot++)
     {
-        OpalOperator* op = &self->op[slot];
+        OpalOperator* const op = &self->op[slot];
         op->envelopeStage = OPAL_ENVELOPE_STAGE_RELEASE;
         op->egOut = OPAL_ENVELOPE_SILENT;
         op->envelope = OPAL_ENVELOPE_SILENT;
     }
 
     self->noise = 1;
+    self->nextDue = OPAL_WRITEBUF_DELAY;
     opalRefreshRouting(self);
     opalSetSampleRate(self, sampleRate);
 }
@@ -1129,26 +1250,23 @@ void opalFlushWriteBuf(Opal* self)
     {
         opalApplyQueuedWrite(self);
     }
-    self->lastDue = self->chipSamples;
+    self->nextDue = self->chipSamples + OPAL_WRITEBUF_DELAY;
 }
 
 void opalWriteRegBuffered(Opal* self, uint16_t regNum, uint8_t val)
 {
     if (self->queueCount >= OPAL_WRITEBUF_SIZE - 1)
     {
-        opalFlushWriteBuf(self);
+        opalApplyQueuedWrite(self);
+        self->nextDue = self->chipSamples + OPAL_WRITEBUF_DELAY;
     }
-
-    uint64_t due = self->lastDue + OPAL_WRITEBUF_DELAY;
-    if (due < self->chipSamples)
+    if (self->queueCount == 0 && self->nextDue < self->chipSamples)
     {
-        due = self->chipSamples;
+        self->nextDue = self->chipSamples;
     }
 
-    OpalQueuedWrite* entry = &self->queue[(self->queueHead + self->queueCount) % OPAL_WRITEBUF_SIZE];
-    entry->due = due;
+    OpalQueuedWrite* const entry = &self->queue[(self->queueHead + self->queueCount) % OPAL_WRITEBUF_SIZE];
     entry->regNum = regNum;
     entry->value = val;
     self->queueCount = (uint16_t)(self->queueCount + 1u);
-    self->lastDue = due;
 }

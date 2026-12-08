@@ -1,12 +1,10 @@
 # Copyright (c) 2026 Bitdancer (github.com/RealBitdancer).
 # SPDX-License-Identifier: MIT
 
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-
 set(PUBLIC_INCLUDE_DIR ${opal_SOURCE_DIR}/include)
 
 add_library(${PROJECT_NAME} STATIC)
+add_library(opal::opal ALIAS ${PROJECT_NAME})
 
 target_sources(${PROJECT_NAME}
     PRIVATE
@@ -27,6 +25,13 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 target_compile_features(${PROJECT_NAME} PRIVATE c_std_11)
 opal_strict_warnings(${PROJECT_NAME})
+
+if(NOT OPAL_INSTALL)
+    return()
+endif()
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 install(TARGETS ${PROJECT_NAME}
     EXPORT opalTargets

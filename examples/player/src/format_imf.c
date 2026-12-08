@@ -34,7 +34,7 @@ uint32_t imfRate(void)
 
 static uint64_t imfStep(MusicSource* base, Opal* opl, bool* done)
 {
-    ImfSource* s = (ImfSource*)base;
+    ImfSource* const s = (ImfSource*)base;
 
     if (s->pos + 4 > s->size)
     {
@@ -42,9 +42,9 @@ static uint64_t imfStep(MusicSource* base, Opal* opl, bool* done)
         return 0;
     }
 
-    uint8_t reg = s->data[s->pos];
-    uint8_t val = s->data[s->pos + 1];
-    uint16_t delay = readU16Le(s->data + s->pos + 2);
+    const uint8_t reg = s->data[s->pos];
+    const uint8_t val = s->data[s->pos + 1];
+    const uint16_t delay = readU16Le(s->data + s->pos + 2);
     s->pos += 4;
 
     opalWriteRegBuffered(opl, reg, val);
@@ -53,7 +53,7 @@ static uint64_t imfStep(MusicSource* base, Opal* opl, bool* done)
         return 0;
     }
 
-    uint64_t num = (uint64_t)delay * s->sampleRate + s->frac;
+    const uint64_t num = (uint64_t)delay * s->sampleRate + s->frac;
     s->frac = (uint32_t)(num % s->rate);
     return num / s->rate;
 }
@@ -65,14 +65,14 @@ static void imfFree(MusicSource* base)
 
 static uint32_t imfRateForExt(const char* path)
 {
-    size_t n = strlen(path);
+    const size_t n = strlen(path);
     if (n < 4 || path[n - 4] != '.')
     {
         return 0;
     }
-    const char* e = path + n - 3;
-    bool imf = (e[0] == 'i' || e[0] == 'I') && (e[1] == 'm' || e[1] == 'M') && (e[2] == 'f' || e[2] == 'F');
-    bool wlf = (e[0] == 'w' || e[0] == 'W') && (e[1] == 'l' || e[1] == 'L') && (e[2] == 'f' || e[2] == 'F');
+    const char* const e = path + n - 3;
+    const bool imf = (e[0] == 'i' || e[0] == 'I') && (e[1] == 'm' || e[1] == 'M') && (e[2] == 'f' || e[2] == 'F');
+    const bool wlf = (e[0] == 'w' || e[0] == 'W') && (e[1] == 'l' || e[1] == 'L') && (e[2] == 'f' || e[2] == 'F');
     if (wlf)
     {
         return 700;
@@ -102,15 +102,15 @@ static MusicSource* imfLoad(const char* path, const uint8_t* data, size_t size, 
     // Nonzero first word is a type-1 length prefix.
     const uint8_t* stream = data;
     size_t streamSize = size;
-    uint16_t lenWord = readU16Le(data);
+    const uint16_t lenWord = readU16Le(data);
     if (lenWord != 0)
     {
         stream = data + 2;
-        size_t avail = size - 2;
+        const size_t avail = size - 2;
         streamSize = lenWord <= avail ? lenWord : avail;
     }
 
-    ImfSource* s = (ImfSource*)calloc(1, sizeof *s);
+    ImfSource* const s = (ImfSource*)calloc(1, sizeof *s);
     if (s == NULL)
     {
         return NULL;

@@ -41,7 +41,7 @@ static bool songReady;
 
 static void render(void* output, ma_uint32 frameCount)
 {
-    int16_t* out = (int16_t*)output;
+    int16_t* const out = (int16_t*)output;
     uint32_t stalledSteps = 0;
     for (ma_uint32 i = 0; i < frameCount; ++i)
     {
@@ -51,13 +51,13 @@ static void render(void* output, ma_uint32 frameCount)
         while (song.wait == 0 && !song.ended && stalledSteps < STEP_STALL_LIMIT)
         {
             bool done = false;
-            uint64_t n = song.source->step(song.source, &song.opl, &done);
+            const uint64_t n = song.source->step(song.source, &song.opl, &done);
             if (done)
             {
                 song.ended = true;
                 opalFlushWriteBuf(&song.opl);
             }
-            uint64_t absorbed = (n < song.lag) ? n : song.lag;
+            const uint64_t absorbed = (n < song.lag) ? n : song.lag;
             song.lag -= absorbed;
             song.wait += n - absorbed;
             if (song.wait == 0)
@@ -260,9 +260,9 @@ void webLevels(uint8_t* out, int count)
 
     for (int ch = 0; ch < n; ++ch)
     {
-        const OpalChannel* chan = &song.opl.chan[ch];
+        const OpalChannel* const chan = &song.opl.chan[ch];
         uint8_t level = levelFromOp(&song.opl.op[chan->opSlot[0]]);
-        uint8_t carrier = levelFromOp(&song.opl.op[chan->opSlot[1]]);
+        const uint8_t carrier = levelFromOp(&song.opl.op[chan->opSlot[1]]);
         if (carrier > level)
         {
             level = carrier;

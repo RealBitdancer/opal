@@ -3,22 +3,22 @@
 
 set(PLAYER_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../player/src)
 
-add_executable(player_web
+add_executable(opal_player_web
     src/web.c
     ${PLAYER_SRC}/format_dro.c
     ${PLAYER_SRC}/format_hsc.c
     ${PLAYER_SRC}/format_imf.c
 )
-target_include_directories(player_web PRIVATE ${PLAYER_SRC})
-target_link_libraries(player_web PRIVATE opal miniaudio)
-opal_strict_warnings(player_web)
+target_include_directories(opal_player_web PRIVATE ${PLAYER_SRC})
+target_link_libraries(opal_player_web PRIVATE opal opal_miniaudio)
+opal_strict_warnings(opal_player_web)
 
-set_target_properties(player_web PROPERTIES
+set_target_properties(opal_player_web PROPERTIES
     OUTPUT_NAME player
     SUFFIX ".js"
     FOLDER "examples"
 )
-target_link_options(player_web PRIVATE
+target_link_options(opal_player_web PRIVATE
     "-sMODULARIZE=1"
     "-sEXPORT_NAME=createPlayer"
     "-sALLOW_MEMORY_GROWTH=1"

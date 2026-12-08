@@ -25,25 +25,55 @@ Blaster cards, and through them most of the music in DOS games and trackers. The
 the output resampler come from Opal, the public-domain emulator Shayde of Reality wrote
 for Reality Adlib Tracker 2. Everything else is written from scratch.
 
-Feature-complete means the full register set that affects audio. The core implements two-
-and four-operator FM, all eight waveforms, the tremolo and vibrato LFOs, percussion mode
-with its noise generator, and the timers with their status register. Register 08 bit 7
-(CSW on the YM3812) is unused on the YMF262, and opal leaves it unused. The OPL2 waveform
-select enable bit is stored and ignored, because the YMF262 ignores that one too. NEW
-(register 105h bit 0) is live: while it is clear, writes to the second register array land
-in the first (except 105h itself), waveforms are limited to 0-3, and C0h writes turn on
-both speakers. Changing NEW does not touch anything already set. All 18 channels keep
-playing, and four-operator pairs follow register 104h alone.
+Feature-complete means the registers that shape outputs A and B, the chip's main stereo
+pair. The core implements two- and four-operator FM, all eight waveforms, the tremolo and
+vibrato LFOs, percussion mode with its noise generator, and the timers with their status
+register. Register 08 bit 7 (CSW on the YM3812) is unused on the YMF262, and opal leaves
+it unused. The OPL2 waveform select enable bit is stored and ignored, because the YMF262
+ignores that one too. NEW (register 105h bit 0) is live: while it is clear, writes to the
+second register array land in the first (except 105h itself), waveforms are limited to
+0-3, and C0h writes turn on both speakers. Changing NEW leaves earlier writes as they are,
+except the last operator or channel register. That one is stored again, so its waveform
+or speaker bits follow the new mode. All 18 channels keep playing, and four-operator
+pairs follow register 104h alone.
 
 ## Accuracy
 
-The operator, envelope, LFO, rhythm, feedback, and slot pipeline match
-[Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) sample for sample at the chip's native
-49716 Hz. One known difference: Nuked-OPL3 recomputes the key scale number of channels 3-5
-and 12-14 on every 104h write, and opal does not. Compatibility mode (NEW clear) follows
-the real YMF262, as described above. The right channel arrives one sample after the left
-because the YMF262 pipeline delays it. Reproducing the quirk is cheaper than explaining
-its absence.
+The reference is the chip, quirks included. On the points below,
+[YMF262-LLE](https://github.com/nukeykt/YMF262-LLE) (a model of the chip's silicon) and
+[Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8 disagree, and opal follows
+YMF262-LLE. The rest of the native 49716 Hz path matches Nuked-OPL3 1.8 with those same
+corrections applied.
+
+- Compatibility mode (NEW clear) works as described above.
+- The second channel of a four-operator pair takes pitch and key-on from the first for as
+  long as 104h pairs them. Its own values return when the pair is split.
+- Each operator of a four-operator voice passes through its own channel's speaker bits.
+- Note select (08h bit 6) and tremolo depth (BDh bit 7) take effect at once.
+- Some channel registers answer at a second address. A9h, B9h, and C9h, and AAh, BAh,
+  and CAh, write channels 7 and 8. CCh, CDh, and CEh, from either register array, write
+  the feedback of channels 3, 4, and 5. They also write a second copy of the connection
+  bit, which a four-operator pair reads. When that copy and the channel's own bit differ,
+  the pair uses a fifth routing. Operators 1, 2, and 3 run in a chain, and operators 3
+  and 4 are both heard.
+- Any write below 20h stores the last operator or channel register a second time. A 105h
+  write that changes NEW therefore applies that register's waveform or speaker bits again,
+  under the new mode.
+- The sounding half of waveforms 4 and 5 is exactly waveform 0 or 2 at twice the speed.
+  Nuked-OPL3 is one table entry off on the falling half of each lobe.
+- In rhythm mode the hi-hat and tom operators stop updating the feedback memory they share
+  with channels 16 and 17. The feedback of those two channels then reads their output two
+  and four samples back instead of one and two.
+- The noise generator steps once every two operator slots, 18 times per sample.
+- The left output is summed after operator slot 32 and the right after slot 14, counting
+  the 36 slots from 0. Operators in slots 0 to 14 and 33 to 35 therefore reach the left
+  one sample after the right. Reproducing the quirk is cheaper than explaining its
+  absence.
+
+The test registers (01h and 101h) and outputs C and D (C0h bits 6 and 7) are not
+emulated. A cold start can still disagree with the chip by a sample or two on the
+envelope timer, the tremolo LFO, and the noise generator phase. Those starting points
+follow Nuked-OPL3 1.8 and do not change the steady-state sound.
 
 ## Building
 
@@ -63,6 +93,12 @@ On Linux or macOS use the matching presets:
 The result is a static library. Link opal and include include/opal/opal.h. The example
 player builds by default. Set -DOPAL_BUILD_EXAMPLES=OFF if you do not want it.
 
+The presets treat warnings as errors. A plain configure does not, unless you pass
+-DOPAL_WARNINGS_AS_ERRORS=ON. Pulled into another project with add_subdirectory or
+FetchContent, opal builds the library alone, adds no install rules, and leaves the
+parent's settings untouched. Link `opal::opal` there, the same name an installed opal
+provides.
+
 Three cross presets cover platforms that cannot run the console player. The `android`
 preset needs the NDK and `ANDROID_NDK_HOME`, and `ios` needs a macOS host. Both build the
 library alone. The `web` preset needs an active Emscripten SDK and builds the browser
@@ -74,7 +110,7 @@ and install that one:
     cmake --build --preset release
     cmake --install build/msvc-x64 --config Release --prefix /path/to/prefix
     # In your CMakeLists.txt:
-    # find_package(opal 3.0 REQUIRED)
+    # find_package(opal 4.0 REQUIRED)
     # target_link_libraries(myapp PRIVATE opal::opal)
 
 ## Usage
@@ -102,12 +138,18 @@ assign it, memcpy it, or move it freely. A copy is a complete save state and pla
 from the moment it was taken.
 
 Internally the chip always runs at its native 49716 Hz and resamples to the rate passed
-to `opalInit` or `opalSetSampleRate`. `opalWriteReg` writes a register on the current
-sample. `opalWriteRegBuffered` queues writes two chip samples apart. That spacing is an emulator
-convention, not the chip's bus timing. `opalFlushWriteBuf` applies any queue at once. `opalPan` adds
-per-channel panning on top of the chip's own left and right enables (channel index 0 to
-17, or 0 to 8 with bit 8 set for the second bank). `opalReadStatus` returns the status
-register, which timer polling code will want.
+to `opalInit` or `opalSetSampleRate`. The resampler interpolates linearly between the two
+latest chip samples, so the output trails the chip by two samples, even at 49716 Hz.
+The first `opalSample` after `opalInit` or `opalSetSampleRate` does not clock the chip yet.
+Writes made before that first clock share the first generated sample. Once the chip is
+running, `opalWriteReg` lands on the current chip sample. `opalWriteRegBuffered` queues
+writes two chip samples apart. That spacing is an emulator convention, not the chip's bus
+timing. When the queue already holds `OPAL_WRITEBUF_SIZE - 1` writes, the oldest one is
+applied at once to make room. `opalFlushWriteBuf` applies any queue at once.
+`opalPan` adds per-channel panning on top of the chip's own left and right enables
+(channel index 0 to 17, or 0 to 8 with bit 8 set for the second bank). `opalReadStatus`
+returns the status register, which timer polling code will want. The timers count chip
+samples, so they advance only while samples are generated.
 
 ## Example player
 
