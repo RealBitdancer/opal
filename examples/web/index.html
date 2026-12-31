@@ -98,7 +98,7 @@
     transform: translate(1px, 1px); }
   button.stop:disabled { color: var(--face-dk); cursor: default; }
   .status { flex: 1; padding: .35rem .6rem; color: var(--amber); font-size: 12px;
-    text-transform: uppercase; white-space: nowrap; overflow: hidden; }
+    text-transform: uppercase; overflow-wrap: anywhere; }
   .status::after { content: "▊"; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
   .about { margin-top: 3px; padding: 5px 10px; color: var(--dim); font-size: 11px;
@@ -129,7 +129,7 @@
 
   <div class="transport">
     <button class="stop" id="stop" disabled>■ Stop</button>
-    <span class="inset status" id="status">Starting WebAssembly…</span>
+    <span class="inset status" id="status" role="status">Starting WebAssembly…</span>
   </div>
 
   <div class="inset about">
@@ -157,7 +157,8 @@
   let endCheck = null;
   let levelsPtr = 0;
   let meterBars = [];
-  let playingBtn = null;
+  let audioContext = null;
+  let loadedBtn = null;
   let currentIndex = 0;
   let playSeq = 0;
 
@@ -169,17 +170,6 @@
   const setStatus = (t) => { statusEl.textContent = t; };
 
   const wantsAutoplay = new URLSearchParams(location.search).has("play");
-
-  function firstTrackButton() {
-    return listEl.querySelector("button.track");
-  }
-
-  function tryAutoplay() {
-    const btn = firstTrackButton();
-    if (btn) {
-      play(TRACKS[0], btn, 0);
-    }
-  }
 
   let iosUnmuteAudio = null;
   function bypassIosSilentSwitch() {
@@ -249,13 +239,30 @@
     }
   }
 
-  function markPlaying(btn) {
-    if (playingBtn) { playingBtn.classList.remove("playing"); }
-    playingBtn = btn;
-    if (btn) { btn.classList.add("playing"); }
-    stopEl.disabled = !btn;
-    document.body.classList.toggle("playing", !!btn);
-    if (!btn) { clearMeters(); }
+  function updatePlayback() {
+    if (!loadedBtn) { return; }
+    const running = audioContext.state === "running";
+    loadedBtn.classList.toggle("playing", running);
+    document.body.classList.toggle("playing", running);
+    if (running) {
+      setStatus("Playing “" + splitName(TRACKS[currentIndex]).title + "”…");
+      startPoll();
+    } else {
+      stopPoll();
+      clearMeters();
+      setStatus("Click anywhere to start playback.");
+    }
+  }
+
+  function clearTrack() {
+    stopPoll();
+    clearMeters();
+    if (loadedBtn) {
+      mod.ccall("webStop", null, [], []);
+      loadedBtn.classList.remove("playing");
+      loadedBtn = null;
+    }
+    document.body.classList.remove("playing");
   }
 
   function startPoll() {
@@ -288,9 +295,19 @@
     if (!mod) { return; }
     const seq = ++playSeq;
     currentIndex = index;
-    stopPoll();
+    clearTrack();
     bypassIosSilentSwitch();
-    mod.ccall("webInit", "number", [], []);
+    if (!mod.ccall("webInit", "number", [], [])) {
+      stopEl.disabled = true;
+      setStatus("Could not start the audio device.");
+      return;
+    }
+    if (!audioContext) {
+      // miniaudio reports the device started even when autoplay is blocked.
+      audioContext = window.miniaudio.get_device_by_index(0).webaudio;
+      audioContext.addEventListener("statechange", updatePlayback);
+    }
+    stopEl.disabled = false;
     setStatus("Loading “" + splitName(file).title + "”…");
     let bytes;
     try {
@@ -299,8 +316,7 @@
       bytes = new Uint8Array(await resp.arrayBuffer());
     } catch (e) {
       if (seq !== playSeq) { return; }
-      mod.ccall("webStop", null, [], []);
-      markPlaying(null);
+      stopEl.disabled = true;
       setStatus("Could not fetch " + file + " (" + e.message + ")");
       return;
     }
@@ -312,23 +328,33 @@
     if (seq !== playSeq) { return; }
     if (!ok) {
       setStatus("Playback failed for " + file);
-      markPlaying(null);
+      stopEl.disabled = true;
       return;
     }
-    markPlaying(btn);
-    setStatus("Playing “" + splitName(file).title + "”…");
-    startPoll();
+    loadedBtn = btn;
+    updatePlayback();
   }
 
   stopEl.addEventListener("click", () => {
     playSeq += 1;
-    if (mod) { mod.ccall("webStop", null, [], []); }
-    stopPoll();
-    markPlaying(null);
-    clearMeters();
+    clearTrack();
+    stopEl.disabled = true;
     setStatus("Stopped.");
     if (iosUnmuteAudio) { iosUnmuteAudio.pause(); }
   });
+
+  function unlock(e) {
+    if (stopEl.disabled || e.target.closest?.("button")) { return; }
+    if (navigator.userActivation && !navigator.userActivation.isActive) { return; }
+    if (iosUnmuteAudio && iosUnmuteAudio.paused) {
+      bypassIosSilentSwitch();
+    }
+    if (audioContext.state === "suspended" || audioContext.state === "interrupted") {
+      audioContext.resume().catch((err) => console.error("Could not resume audio", err));
+    }
+  }
+  document.addEventListener("touchend", unlock);
+  document.addEventListener("click", unlock);
 
   createPlayer().then((m) => {
     mod = m;
@@ -336,25 +362,7 @@
     buildList();
     buildVu();
     if (wantsAutoplay) {
-      tryAutoplay();
-      const unlock = (e) => {
-        if (navigator.userActivation && !navigator.userActivation.isActive) {
-          return;
-        }
-        document.removeEventListener("touchend", unlock);
-        document.removeEventListener("click", unlock);
-        if (e.target && e.target.closest && e.target.closest("button")) {
-          return;
-        }
-        if (playingBtn) {
-          bypassIosSilentSwitch();
-          mod.ccall("webInit", "number", [], []);
-        } else {
-          tryAutoplay();
-        }
-      };
-      document.addEventListener("touchend", unlock);
-      document.addEventListener("click", unlock);
+      play(TRACKS[0], listEl.querySelector("button.track"), 0);
     } else {
       setStatus("Ready. Pick a track.");
     }
